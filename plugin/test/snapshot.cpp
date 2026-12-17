@@ -1,9 +1,9 @@
-// Self-test + screenshots: checks the UDP messages and meter colour rule, then renders both pages to PNGs.
-// Usage: DeskTwinSnapshot <out-prefix>
+// Self-test + screenshots for DeskTwin. Usage: DeskTwinSnapshot [out-prefix]
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 
 static int fail (const char* what) { std::fprintf (stderr, "FAIL: %s\n", what); return 1; }
+static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
 
 static void save (juce::Component& c, const juce::String& path)
 {
@@ -13,72 +13,91 @@ static void save (juce::Component& c, const juce::String& path)
     juce::PNGImageFormat().writeImageToStream (img, out);
 }
 
+static void feed (DeskTwin& p, float level)
+{
+    juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m;
+    for (int c = 0; c < 2; ++c) for (int s = 0; s < 512; ++s) b.setSample (c, s, level * std::sin (0.05f * (float) s));
+    p.processBlock (b, m);
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
 
-    auto v = juce::JSON::parse (DeskTwinLink::makeMessage ("abc", "Kick In", 0xffe5484d, true, 3, -12.34f, -20.0f, false));
-    if (v["name"].toString() != "Kick In" || (int) v["ch"] != 3 || v["colour"].toString() != "#e5484d") return fail ("message fields");
-    if (std::abs ((double) v["peak"] + 12.3) > 0.01) return fail ("peak rounding");
-    auto bye = juce::JSON::parse (DeskTwinLink::makeMessage ("abc", "x", 0, false, 0, 0, 0, true));
-    if (! (bool) bye["bye"] || bye.hasProperty ("name")) return fail ("bye");
-    if (DeskTwinLinkEditor::meterColour (true).getRed() < 200 || DeskTwinLinkEditor::meterColour (false).getGreen() < 200) return fail ("red/green");
+    // Report format.
+    DeskTwin::Strip st; st.peak = -12.34f; st.peak3 = -10.0f; st.rms3 = -20.0f;
+    auto v = juce::JSON::parse (DeskTwin::makeReport ("abc", "Kick In", 3, st, { "SSL Origin", 32, 7 }, false));
+    if (v["name"].toString() != "Kick In" || (int) v["ch"] != 3 || std::abs ((double) v["peak"] + 12.3) > 0.01) return fail ("report fields");
+    if ((int) v["desk"]["ch"] != 32 || v["desk"]["name"].toString() != "SSL Origin") return fail ("report desk");
+    if (! (bool) juce::JSON::parse (DeskTwin::makeReport ("abc", {}, 0, {}, {}, true))["bye"]) return fail ("bye");
 
-    juce::String desk;
-    auto mix = DeskTwinLink::parseMixerReply (R"({"m":[[1,"Kick In",-12,0,"me"],[2,"Snare",0.2,1,"x"],[0,"bad",0,0],[3]],"desk":"SSL Origin"})", "me", &desk);
-    if (mix.size() != 2 || ! mix[0].mine || mix[1].mine || ! mix[1].clip || mix[0].name != "Kick In" || desk != "SSL Origin") return fail ("mixer reply");
-    if (! DeskTwinLink::parseMixerReply ("ok", "me").empty() || ! DeskTwinLink::parseMixerReply ("{garbage", "me").empty()) return fail ("bad reply");
+    // Signal-flow verdicts.
+    auto judgeAt = [] (float p3, float rms = -30.0f, float dc = 0.0f, float hum = 0.0f) { DeskTwin::Strip s; s.peak3 = p3; s.rms3 = rms; s.dc = dc; s.hum = hum; s.humHz = 60; return DeskTwin::judge (s); };
+    if (judgeAt (-80).level != 2 || judgeAt (-80).node != 3 || ! judgeAt (-80).title.startsWith ("No signal")) return fail ("no signal");
+    if (judgeAt (0.2f).level != 2 || ! judgeAt (0.2f).title.startsWith ("Clipping")) return fail ("clip");
+    if (judgeAt (-45).level != 1 || judgeAt (-12).level != 0 || judgeAt (-3).level != 1) return fail ("levels");
+    if (judgeAt (-20, -40, 0, 0.8f).node != 0 || judgeAt (-20, -20, 0.05f).title != "DC offset") return fail ("hum / dc");
+    if (DeskTwinEditor::meterColour (true).getRed() < 200 || DeskTwinEditor::meterColour (false).getGreen() < 200) return fail ("red/green");
 
-    {   // Partial host updates (Ableton) must not wipe the name; typed name only used when the host sends none.
-        DeskTwinLink t;
+    {   // Names, partial updates and saved state.
+        DeskTwin t;
         t.setManualName ("Typed");
         if (t.getTrackName() != "Typed" || t.hostSendsName()) return fail ("manual name fallback");
         juce::AudioProcessor::TrackProperties a; a.name = juce::String ("Kick In"); t.updateTrackProperties (a);
         juce::AudioProcessor::TrackProperties b; b.colourARGB = 0xff00ff00; t.updateTrackProperties (b);
         if (t.getTrackName() != "Kick In") return fail ("partial update kept name");
-        *t.deskChannel = 7;
+        *t.deskChannel = 7; t.setDesk ("API 2448", 32);
         juce::MemoryBlock mb; t.getStateInformation (mb);
-        DeskTwinLink u; u.setStateInformation (mb.getData(), (int) mb.getSize());
-        if (u.deskChannel->get() != 7 || u.getManualName() != "Typed") return fail ("state round trip");
-        juce::MemoryBlock old; juce::MemoryOutputStream (old, false).writeInt (5);
-        DeskTwinLink w; w.setStateInformation (old.getData(), (int) old.getSize());
-        if (w.deskChannel->get() != 5) return fail ("v1.0.0 state");
+        DeskTwin u; u.setStateInformation (mb.getData(), (int) mb.getSize());
+        if (u.deskChannel->get() != 7 || u.getManualName() != "Typed" || u.getDesk().ch != 32 || u.getDesk().name != "API 2448") return fail ("state round trip");
     }
+    pump (2500); // let the copies above time out of any hub
 
-    // A small session: several instances in this process feed the mixer page.
-    const std::vector<std::pair<const char*, float>> tracks { { "Kick In", 0.4f }, { "Kick Out", 0.3f }, { "Snare Top", 0.6f }, { "Snare Btm", 0.2f },
+    {   // One hub, shared console, and hand-over when the hub's track is deleted.
+        auto a = std::make_unique<DeskTwin>();
+        DeskTwin b;
+        if (! a->isHub() || b.isHub()) return fail ("only the first copy is the hub");
+        b.setDesk ("Trident Series 88", 24);
+        for (int k = 0; k < 15; ++k) { feed (*a, 0.3f); feed (b, 0.5f); pump (50); }
+        if (a->getMixer().size() != 2 || b.getMixer().size() != 2) return fail ("both copies see both tracks");
+        if (a->getDesk().name != "Trident Series 88" || a->getDesk().ch != 24) return fail ("console shared to hub");
+        int mineCount = 0; for (auto& s : b.getMixer()) mineCount += s.mine ? 1 : 0;
+        if (mineCount != 1) return fail ("own strip flagged");
+        a.reset();
+        for (int k = 0; k < 60 && ! b.isHub(); ++k) pump (50);
+        if (! b.isHub()) return fail ("hub hand-over");
+        if (b.getDesk().ch != 24) return fail ("console kept after hand-over");
+    }
+    pump (2500);
+
+    // A session for the screenshots.
+    const std::vector<std::pair<const char*, float>> tracks { { "Kick In", 0.4f }, { "Kick Out", 0.3f }, { "Snare Top", 0.6f }, { "Snare Btm", 0.0f },
                                                               { "Hat", 0.15f }, { "Toms", 0.35f }, { "OH L", 0.5f }, { "OH R", 0.48f },
-                                                              { "Bass DI", 1.3f }, { "Gtr 1", 0.25f }, { "Lead Vox", 0.7f }, { "", 0.0f } };
-    std::vector<std::unique_ptr<DeskTwinLink>> procs;
-    for (size_t i = 0; i < tracks.size(); ++i)
+                                                              { "Bass DI", 1.3f }, { "Gtr 1", 0.006f }, { "Lead Vox", 0.7f }, { "", 0.2f } };
+    std::vector<std::unique_ptr<DeskTwin>> procs;
+    for (auto& t : tracks)
     {
-        auto p = std::make_unique<DeskTwinLink>();
-        juce::AudioProcessor::TrackProperties tp; tp.name = juce::String (tracks[i].first);
-        p->updateTrackProperties (tp);
+        auto p = std::make_unique<DeskTwin>();
+        juce::AudioProcessor::TrackProperties tp; tp.name = juce::String (t.first); p->updateTrackProperties (tp);
         procs.push_back (std::move (p));
     }
+    procs[0]->setDesk ("Audient ASP8024-HE", 16);
+    for (int k = 0; k < 70; ++k) { for (size_t i = 0; i < procs.size(); ++i) feed (*procs[i], tracks[i].second); pump (50); }
+
     auto& me = *procs[2];
     std::unique_ptr<juce::AudioProcessorEditor> ed (me.createEditor());
-    for (int k = 0; k < 12; ++k)
-    {
-        for (size_t i = 0; i < procs.size(); ++i)
-        {
-            juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m;
-            for (int c = 0; c < 2; ++c) for (int s = 0; s < 512; ++s) b.setSample (c, s, tracks[i].second * std::sin (0.05f * (float) s));
-            procs[i]->processBlock (b, m);
-        }
-        juce::MessageManager::getInstance()->runDispatchLoopUntil (60);
-    }
-    auto* e = dynamic_cast<DeskTwinLinkEditor*> (ed.get());
-    if (e == nullptr || e->getStrips().data().size() != procs.size()) return fail ("mixer page strips");
-    if (! e->getStrips().data()[2].mine) return fail ("own strip highlighted");
+    auto* e = dynamic_cast<DeskTwinEditor*> (ed.get());
+    if (e == nullptr || e->currentPage() != DeskTwinEditor::mixerPage) return fail ("opens on mixer when a console is set");
+    pump (100);
+    if (e->getStrips().data().size() != 16 || e->getStrips().linkedCount() != (int) procs.size()) return fail ("mixer shows every console channel");
 
     if (argc > 1)
     {
-        save (*ed, juce::String (argv[1]) + "-mixer.png");
-        e->showMixer (false);
-        juce::MessageManager::getInstance()->runDispatchLoopUntil (60);
-        save (*ed, juce::String (argv[1]) + "-track.png");
+        const juce::String pre (argv[1]);
+        save (*ed, pre + "-mixer.png");
+        e->showPage (DeskTwinEditor::flowPage); pump (100); save (*ed, pre + "-flow.png");
+        e->showPage (DeskTwinEditor::trackPage); pump (100); save (*ed, pre + "-track.png");
+        e->showPage (DeskTwinEditor::consolePage); pump (100); save (*ed, pre + "-console.png");
     }
     std::puts ("plugin self-test passed");
     return 0;

@@ -20,10 +20,10 @@ endif()
 juce_add_plugin(DeskTwinLink
   COMPANY_NAME "Ben Cloud Solutions"
   COMPANY_EMAIL "bencloudsolutions@gmail.com"
-  BUNDLE_ID com.bencloudsolutions.desktwinlink
+  BUNDLE_ID com.bencloudsolutions.desktwin.plugin
   PLUGIN_MANUFACTURER_CODE Bcsl
   PLUGIN_CODE Dtlk
-  PRODUCT_NAME "DeskTwin Link"
+  PRODUCT_NAME "DeskTwin"
   FORMATS ${DT_FORMATS}
   IS_SYNTH FALSE
   NEEDS_MIDI_INPUT FALSE
@@ -34,6 +34,13 @@ juce_add_plugin(DeskTwinLink
   COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(DeskTwinLink PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+
+# Optional console edition that starts preset to one desk, e.g. -DDT_DESK_NAME="Audient ASP8024-HE" -DDT_DESK_CH=48.
+set(DT_DESK_NAME "" CACHE STRING "Console a dedicated edition starts with")
+set(DT_DESK_CH 0 CACHE STRING "Channel count for that console")
+if(DT_DESK_NAME)
+  target_compile_definitions(DeskTwinLink PUBLIC DT_DESK_NAME="${DT_DESK_NAME}" DT_DESK_CH=${DT_DESK_CH})
+endif()
 target_compile_features(DeskTwinLink PRIVATE cxx_std_17)
 target_compile_definitions(DeskTwinLink PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(DeskTwinLink
@@ -46,6 +53,6 @@ if(DT_SNAPSHOT)
   juce_add_console_app(DeskTwinSnapshot)
   target_sources(DeskTwinSnapshot PRIVATE test/snapshot.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
   target_compile_features(DeskTwinSnapshot PRIVATE cxx_std_17)
-  target_compile_definitions(DeskTwinSnapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="DeskTwin Link")
+  target_compile_definitions(DeskTwinSnapshot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1 JucePlugin_Name="DeskTwin")
   target_link_libraries(DeskTwinSnapshot PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
 endif()

@@ -10,33 +10,6 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            script: dist:mac
-          - os: windows-latest
-            script: dist:win
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm install
-      - run: npm run ${{ matrix.script }}
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.os }}
-          path: |
-            dist/*.dmg
-            dist/*.zip
-            dist/*.exe
-
   plugins:
     strategy:
       fail-fast: false
@@ -49,7 +22,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Configure (Mac, universal)
+      - name: "Configure (Mac, universal: Apple Silicon + Intel)"
         if: runner.os == 'macOS'
         run: cmake -S plugin -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
       - name: Configure (Windows)
@@ -60,29 +33,54 @@ jobs:
       - name: Package (Mac)
         if: runner.os == 'macOS'
         run: |
-          v=$(node -p "require('./package.json').version")
+          v=$(cat VERSION)
           cd build/DeskTwinLink_artefacts/Release
+          lipo "VST3/DeskTwin.vst3/Contents/MacOS/DeskTwin" -verify_arch arm64 x86_64
           mkdir pkg
-          for b in VST3/*.vst3 AU/*.component; do codesign --force --deep -s - "$b"; cp -R "$b" pkg/; done
+          for b in VST3/DeskTwin.vst3 AU/DeskTwin.component; do codesign --force --deep -s - "$b"; cp -R "$b" pkg/; done
           cp "$GITHUB_WORKSPACE/plugin/INSTALL.txt" pkg/
           # AAX is built to prove it compiles but only ships once PACE-signed.
-          (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-Link-$v-mac.zip" .)
+          (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-$v-mac.zip" .)
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $v = node -p "require('./package.json').version"
+          $v = Get-Content VERSION
           New-Item -ItemType Directory pkg | Out-Null
-          Copy-Item -Recurse "build/DeskTwinLink_artefacts/Release/VST3/DeskTwin Link.vst3" pkg/
+          Copy-Item -Recurse "build/DeskTwinLink_artefacts/Release/VST3/DeskTwin.vst3" pkg/
           Copy-Item plugin/INSTALL.txt pkg/
-          Compress-Archive -Path pkg/* -DestinationPath "DeskTwin-Link-$v-win.zip"
+          Compress-Archive -Path pkg/* -DestinationPath "DeskTwin-$v-win.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: plugins-${{ matrix.name }}
-          path: DeskTwin-Link-*.zip
+          path: DeskTwin-*.zip
+
+  # Free Pro Tools edition for the studio's own Audient ASP8024-HE: one universal AAX (Apple Silicon + Intel).
+  # Not sold on the site. Needs PACE signing for regular Pro Tools (see AAX-README.txt).
+  aax-audient:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (universal)
+        run: cmake -S plugin -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DDT_DESK_NAME="Audient ASP8024-HE" -DDT_DESK_CH=48
+      - name: Build AAX
+        run: cmake --build build --config Release --target DeskTwinLink_AAX
+      - name: Check both Mac architectures and package
+        run: |
+          v=$(cat VERSION)
+          cd build/DeskTwinLink_artefacts/Release/AAX
+          lipo "DeskTwin.aaxplugin/Contents/MacOS/DeskTwin" -verify_arch arm64 x86_64
+          codesign --force --deep -s - "DeskTwin.aaxplugin"
+          mkdir pkg && cp -R "DeskTwin.aaxplugin" pkg/
+          cp "$GITHUB_WORKSPACE/plugin/AAX-README.txt" "$GITHUB_WORKSPACE/plugin/sign-aax.sh" pkg/
+          (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-AAX-Audient-ASP8024-HE-$v-mac-universal.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aax-audient
+          path: DeskTwin-AAX-*.zip
 
   release:
-    needs: [build, plugins]
+    needs: [plugins, aax-audient]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -94,6 +92,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v=$(node -p "require('./package.json').version")
+          v=$(cat VERSION)
           gh release view "v$v" >/dev/null 2>&1 || gh release create "v$v" --title "DeskTwin v$v" --notes-file RELEASE_NOTES.md
           gh release upload "v$v" out/* --clobber

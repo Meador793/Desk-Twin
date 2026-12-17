@@ -1,32 +1,33 @@
-DeskTwin Link: install
-=====================
+DeskTwin: install
+=================
 
-Insert DeskTwin Link on each track you record from the desk (first insert slot).
-It passes audio through untouched and sends that track's name and level to the
-DeskTwin app on this computer. Open the DeskTwin app and the plugin lamp shows LINKED.
-Tracks you add later show up in DeskTwin (and every plugin's Mixer page) as soon as
-you insert DeskTwin Link on them.
+Insert DeskTwin on each track you record from the desk (first insert slot). It passes
+audio through untouched. The first time you open it, choose your console on the CONSOLE page.
+Every DeskTwin in the session then shares one mixer: MIXER shows every console channel,
+SIGNAL FLOW checks each track live, THIS TRACK sets which desk channel the track comes from.
+Tracks you add later appear as soon as you insert DeskTwin on them.
 
 Which file for which DAW
-  Logic Pro, GarageBand ........ AU    (DeskTwin Link.component)  Logic loads only AU
-  Pro Tools .................... AAX   (coming once Avid signing is complete; use Mackie Control meanwhile)
-  Cubase, Nuendo ............... VST3  (DeskTwin Link.vst3)
+  Logic Pro, GarageBand ........ AU    (DeskTwin.component). Logic loads only AU.
+  Pro Tools .................... AAX   (coming once Avid signing is complete)
+  Cubase, Nuendo ............... VST3  (DeskTwin.vst3)
   Ableton Live ................. VST3, or AU on Mac
   FL Studio .................... VST3, or AU on Mac
   Studio One ................... VST3, or AU on Mac. Studio One doesn't pass track names
-                                 to plug-ins: type the name on the plugin's This Track page.
+                                 to plug-ins: type the name on the THIS TRACK page.
   REAPER ....................... VST3, or AU on Mac
   Bitwig Studio ................ VST3 (Bitwig has no AU)
   Digital Performer ............ AU or VST3
   Anything else ................ VST3 (AU on Mac if VST3 isn't supported)
 
-Mac
-  VST3:  copy "DeskTwin Link.vst3" to  ~/Library/Audio/Plug-Ins/VST3/
-  AU:    copy "DeskTwin Link.component" to  ~/Library/Audio/Plug-Ins/Components/
+Mac (one download runs on Apple Silicon and Intel)
+  VST3:  copy "DeskTwin.vst3" to  ~/Library/Audio/Plug-Ins/VST3/
+  AU:    copy "DeskTwin.component" to  ~/Library/Audio/Plug-Ins/Components/
   Then run once in Terminal:
-    xattr -cr ~/Library/Audio/Plug-Ins/VST3/"DeskTwin Link.vst3" ~/Library/Audio/Plug-Ins/Components/"DeskTwin Link.component"
+    xattr -cr ~/Library/Audio/Plug-Ins/VST3/DeskTwin.vst3 ~/Library/Audio/Plug-Ins/Components/DeskTwin.component
 
 Windows
-  VST3:  copy the "DeskTwin Link.vst3" folder to  C:\Program Files\Common Files\VST3\
+  VST3:  copy the "DeskTwin.vst3" folder to  C:\Program Files\Common Files\VST3\
 
+DeskTwin copies talk to each other only on this computer (127.0.0.1, UDP port 47800).
 Help: bencloudsolutions@gmail.com

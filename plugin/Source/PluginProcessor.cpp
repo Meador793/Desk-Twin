@@ -1,196 +1,338 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#if JUCE_MAC || JUCE_LINUX
+ #include <sys/socket.h>
+#endif
 
 namespace
 {
-    // Instances in this DAW process, for the mixer page when the app isn't running.
-    juce::CriticalSection& registryLock() { static juce::CriticalSection l; return l; }
-    juce::Array<DeskTwinLink*>& registry() { static juce::Array<DeskTwinLink*> r; return r; }
-
-    // Lock-free accumulate for the audio thread.
     void atomicMax (std::atomic<float>& a, float v) { float c = a.load(); while (v > c && ! a.compare_exchange_weak (c, v)) {} }
     void atomicAdd (std::atomic<float>& a, float v) { float c = a.load(); while (! a.compare_exchange_weak (c, c + v)) {} }
+    constexpr int ticksPerSecond = 20, histLen = 3 * ticksPerSecond;
+    constexpr juce::uint32 peerTimeoutMs = 3000, hubLostMs = 1500;
+
+    // Energy of a sinusoid at f in x, relative scale matching sum(x^2) (Goertzel).
+    double toneEnergy (const std::vector<float>& x, double f, double sr)
+    {
+        const double w = juce::MathConstants<double>::twoPi * f / sr, c = 2.0 * std::cos (w);
+        double s1 = 0, s2 = 0;
+        for (float v : x) { const double s0 = v + c * s1 - s2; s2 = s1; s1 = s0; }
+        const double p = s1 * s1 + s2 * s2 - c * s1 * s2;
+        return 2.0 * p / (double) x.size();
+    }
 }
 
-DeskTwinLink::DeskTwinLink()
+const juce::StringArray& DeskTwin::flowNodes()
+{
+    static const juce::StringArray n { "Source", "Preamp", "Fader / bus", "Interface", "DAW track" };
+    return n;
+}
+
+DeskTwin::Verdict DeskTwin::judge (const Strip& s)
+{
+    Verdict v;
+    auto set = [&v] (int lvl, int node, juce::String t, juce::String h) { if (lvl > v.level) { v.level = lvl; v.node = node; v.title = t; v.hint = h; } };
+    if (s.peak3 < -60.0f)
+        set (2, 3, "No signal reaching this track",
+             "Walk the chain: source playing and cable seated, 48V if it's a condenser, preamp gain up, channel not muted and fader up, "
+             "bus or direct out patched to the right interface input, that input not muted or padded, and this track's input set to it "
+             "(record-armed or input monitoring on).");
+    else if (s.peak3 > -0.5f)  set (2, 3, "Clipping at the converter", "Lower the preamp gain or bus trim, or the interface's input trim. The desk has more headroom than the converter.");
+    else if (s.peak3 < -40.0f) set (1, 1, "Very low level", "Raise the preamp gain. Check for a pad, a mic in a line input, a bus trim turned down, or an interface input set to -10.");
+    else if (s.peak3 > -6.0f)  set (1, 1, "Hot level", "Little headroom left for louder takes. Back the preamp gain off a few dB.");
+    if (s.peak3 >= -60.0f && std::abs (s.dc) > 0.02f) set (1, 3, "DC offset", "Often a faulty cable or converter input, or 48V into an unbalanced line source. Swap the cable or turn 48V off.");
+    if (s.peak3 >= -60.0f && s.hum > 0.5f && s.rms3 < -25.0f)
+        set (1, 0, "Mains hum (" + juce::String (s.humHz) + " Hz)", "Likely a ground loop, unbalanced cable or bad shield. Try a DI ground lift, another cable or another power outlet.");
+    return v;
+}
+
+DeskTwin::DeskTwin()
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
                                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
     addParameter (deskChannel = new juce::AudioParameterInt ({ "deskChannel", 1 }, "Desk channel", 0, 128, 0,
                       juce::AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return v == 0 ? juce::String ("Auto") : juce::String (v); })));
-    socket.bindToPort (0, "127.0.0.1");
-    { const juce::ScopedLock sl (registryLock()); registry().add (this); }
-    startTimerHz (20);
+   #ifdef DT_DESK_NAME
+    desk = { DT_DESK_NAME, DT_DESK_CH, 1 }; // console edition: preset, still changeable
+   #endif
+    client.bindToPort (0, "127.0.0.1");
+    tryBecomeHub();
+    startTimerHz (ticksPerSecond);
 }
 
-DeskTwinLink::~DeskTwinLink()
+DeskTwin::~DeskTwin()
 {
     stopTimer();
-    { const juce::ScopedLock sl (registryLock()); registry().removeFirstMatchingValue (this); }
-    send (true);
+    if (! isHub())
+    {
+        const auto bye = makeReport (id, {}, 0, {}, desk, true);
+        client.write ("127.0.0.1", port, bye.toRawUTF8(), (int) bye.getNumBytesAsUTF8());
+    }
 }
 
-bool DeskTwinLink::isBusesLayoutSupported (const BusesLayout& l) const
+bool DeskTwin::isBusesLayoutSupported (const BusesLayout& l) const
 {
     const auto in = l.getMainInputChannelSet();
     return in == l.getMainOutputChannelSet() && (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
 }
 
-void DeskTwinLink::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void DeskTwin::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
-    float p = 0.0f, s = 0.0f;
-    for (int c = 0; c < buffer.getNumChannels(); ++c)
+    const int n = buffer.getNumSamples(), chs = buffer.getNumChannels();
+    float p = 0.0f, sq = 0.0f, sm = 0.0f;
+    for (int c = 0; c < chs; ++c)
     {
         const float* d = buffer.getReadPointer (c);
-        for (int i = 0; i < buffer.getNumSamples(); ++i) { const float a = std::abs (d[i]); p = juce::jmax (p, a); s += d[i] * d[i]; }
+        for (int i = 0; i < n; ++i) { p = juce::jmax (p, std::abs (d[i])); sq += d[i] * d[i]; sm += d[i]; }
     }
-    atomicMax (peak, p);
-    atomicAdd (sumSq, s);
-    samples += buffer.getNumSamples() * juce::jmax (1, buffer.getNumChannels());
+    atomicMax (peak, p); atomicAdd (sumSq, sq); atomicAdd (sum, sm);
+    samples += n * juce::jmax (1, chs);
+
+    // Mono copy for the hum check; dropped if the message thread falls behind.
+    if (chs > 0)
+    {
+        const auto w = fifo.write (n);
+        auto put = [&] (int start, int size, int offset)
+        {
+            for (int i = 0; i < size; ++i)
+            {
+                float v = 0.0f;
+                for (int c = 0; c < chs; ++c) v += buffer.getSample (c, offset + i);
+                fifoBuf[(size_t) (start + i)] = v / (float) chs;
+            }
+        };
+        put (w.startIndex1, w.blockSize1, 0);
+        put (w.startIndex2, w.blockSize2, w.blockSize1);
+    }
     // Audio passes through untouched.
 }
 
-void DeskTwinLink::updateTrackProperties (const TrackProperties& p)
+void DeskTwin::updateTrackProperties (const TrackProperties& p)
 {
-    {
-        // Some hosts (e.g. Ableton Live) send partial updates, so only replace what was sent.
-        const juce::ScopedLock sl (nameLock);
-        if (p.name.has_value() && p.name->isNotEmpty()) trackName = *p.name;
-        if (p.colourARGB.has_value()) { hasColour = true; trackColour = *p.colourARGB; }
-    }
-    if (auto* e = getActiveEditor()) e->repaint();
-}
-
-juce::String DeskTwinLink::getTrackName() const
-{
+    // Some hosts (e.g. Ableton Live) send partial updates, so only replace what was sent.
     const juce::ScopedLock sl (nameLock);
-    return trackName.isNotEmpty() ? trackName : manualName;
+    if (p.name.has_value() && p.name->isNotEmpty()) trackName = *p.name;
 }
 
-bool DeskTwinLink::hostSendsName() const { const juce::ScopedLock sl (nameLock); return trackName.isNotEmpty(); }
-juce::String DeskTwinLink::getManualName() const { const juce::ScopedLock sl (nameLock); return manualName; }
-void DeskTwinLink::setManualName (const juce::String& n) { const juce::ScopedLock sl (nameLock); manualName = n.substring (0, 40); }
+juce::String DeskTwin::getTrackName() const { const juce::ScopedLock sl (nameLock); return trackName.isNotEmpty() ? trackName : manualName; }
+bool DeskTwin::hostSendsName() const { const juce::ScopedLock sl (nameLock); return trackName.isNotEmpty(); }
+juce::String DeskTwin::getManualName() const { const juce::ScopedLock sl (nameLock); return manualName; }
+void DeskTwin::setManualName (const juce::String& n) { const juce::ScopedLock sl (nameLock); manualName = n.substring (0, 40); }
 
-juce::String DeskTwinLink::makeMessage (const juce::String& id, const juce::String& name, juce::uint32 argb,
-                                        bool hasCol, int ch, float peakDb, float rmsDb, bool bye)
+void DeskTwin::setDesk (const juce::String& name, int channels)
+{
+    desk = { name, juce::jlimit (1, 128, channels), juce::Time::currentTimeMillis() };
+}
+
+void DeskTwin::adoptDesk (const juce::var& d)
+{
+    const auto rev = (juce::int64) d["rev"];
+    if (rev > desk.rev && (int) d["ch"] > 0) desk = { d["name"].toString(), juce::jlimit (1, 128, (int) d["ch"]), rev };
+}
+
+juce::String DeskTwin::makeReport (const juce::String& id, const juce::String& name, int wantCh, const Strip& s, const Desk& d, bool bye)
 {
     auto* o = new juce::DynamicObject();
-    o->setProperty ("v", 1);
+    o->setProperty ("v", 2);
     o->setProperty ("id", id);
     if (bye) { o->setProperty ("bye", true); return juce::JSON::toString (juce::var (o), true); }
+    auto r1 = [] (float x) { return std::round (x * 10.0f) / 10.0f; };
     o->setProperty ("name", name);
-    if (hasCol) o->setProperty ("colour", "#" + juce::String::toHexString ((int) (argb & 0xffffff)).paddedLeft ('0', 6));
-    o->setProperty ("ch", ch);
-    o->setProperty ("peak", std::round (peakDb * 10.0f) / 10.0f);
-    o->setProperty ("rms", std::round (rmsDb * 10.0f) / 10.0f);
+    o->setProperty ("ch", wantCh);
+    o->setProperty ("peak", r1 (s.peak));
+    o->setProperty ("peak3", r1 (s.peak3));
+    o->setProperty ("rms3", r1 (s.rms3));
+    o->setProperty ("dc", std::round (s.dc * 1000.0f) / 1000.0f);
+    o->setProperty ("hum", std::round (s.hum * 100.0f) / 100.0f);
+    o->setProperty ("humHz", s.humHz);
+    auto* dk = new juce::DynamicObject();
+    dk->setProperty ("name", d.name); dk->setProperty ("ch", d.ch); dk->setProperty ("rev", d.rev);
+    o->setProperty ("desk", juce::var (dk));
     return juce::JSON::toString (juce::var (o), true);
 }
 
-void DeskTwinLink::send (bool bye)
+void DeskTwin::measure()
 {
-    const float p = peak.exchange (0.0f), s = sumSq.exchange (0.0f);
+    const float p = peak.exchange (0.0f), sq = sumSq.exchange (0.0f), sm = sum.exchange (0.0f);
     const int n = samples.exchange (0);
-    const float pDb = toDb (p), rDb = toDb (n > 0 ? std::sqrt (s / (float) n) : 0.0f);
-    lastPeakDb = pDb;
+    lastPeakDb = toDb (p);
+    const float pow = n > 0 ? sq / (float) n : 0.0f;
 
-    juce::String name; juce::uint32 col; bool hc;
-    { const juce::ScopedLock sl (nameLock); name = trackName.isNotEmpty() ? trackName : manualName; col = trackColour; hc = hasColour; }
+    peakHist.push_back (lastPeakDb); powHist.push_back (pow);
+    if ((int) peakHist.size() > histLen) { peakHist.erase (peakHist.begin()); powHist.erase (powHist.begin()); }
 
-    const auto msg = makeMessage (id, name, col, hc, deskChannel->get(), pDb, rDb, bye);
-    socket.write ("127.0.0.1", port, msg.toRawUTF8(), (int) msg.getNumBytesAsUTF8());
+    mine.peak = lastPeakDb;
+    mine.peak3 = *std::max_element (peakHist.begin(), peakHist.end());
+    float meanPow = 0.0f; for (float v : powHist) meanPow += v;
+    mine.rms3 = toDb (std::sqrt (meanPow / (float) powHist.size()));
+    if (n > 0) mine.dc = 0.9f * mine.dc + 0.1f * (sm / (float) n);
 
-    // The app answers each message ("ok", or the whole mixer as JSON); any reply means it's running.
-    static thread_local char reply[16384];
-    while (socket.waitUntilReady (true, 0) == 1)
+    // Pull audio for the hum check and analyse it twice a second.
+    const auto r = fifo.read (fifo.getNumReady());
+    auto take = [this] (int start, int size) { for (int i = 0; i < size; ++i) { humBuf[(size_t) humPos] = fifoBuf[(size_t) (start + i)]; humPos = (humPos + 1) % (int) humBuf.size(); humFill = juce::jmin (humFill + 1, (int) humBuf.size()); } };
+    take (r.startIndex1, r.blockSize1); take (r.startIndex2, r.blockSize2);
+    if (++humTick >= ticksPerSecond / 2 && humFill == (int) humBuf.size())
     {
-        const int n = socket.read (reply, (int) sizeof (reply), false);
-        if (n <= 0) break;
-        lastAck = juce::Time::getMillisecondCounter();
-        if (reply[0] != '{') continue;
-        juce::String desk;
-        auto mix = parseMixerReply (juce::String::fromUTF8 (reply, n), id, &desk);
-        const juce::ScopedLock sl (mixLock);
-        appMix = std::move (mix); appDesk = desk; appMixAt = lastAck.load();
+        humTick = 0;
+        double total = 0; for (float v : humBuf) total += (double) v * v;
+        if (total > 1e-9)
+        {
+            const double e50 = toneEnergy (humBuf, 50, sampleRate) + toneEnergy (humBuf, 100, sampleRate) + toneEnergy (humBuf, 150, sampleRate);
+            const double e60 = toneEnergy (humBuf, 60, sampleRate) + toneEnergy (humBuf, 120, sampleRate) + toneEnergy (humBuf, 180, sampleRate);
+            mine.hum = (float) juce::jlimit (0.0, 1.0, juce::jmax (e50, e60) / total);
+            mine.humHz = e60 >= e50 ? 60 : 50;
+        }
+        else mine.hum = 0.0f;
     }
 }
 
-void DeskTwinLink::timerCallback() { send (false); }
-
-std::vector<DeskTwinLink::Strip> DeskTwinLink::parseMixerReply (const juce::String& json, const juce::String& myId, juce::String* deskName)
+void DeskTwin::tryBecomeHub()
 {
-    std::vector<Strip> out;
-    const auto v = juce::JSON::parse (json);
-    if (deskName != nullptr) *deskName = v["desk"].toString();
-    if (auto* arr = v["m"].getArray())
-        for (auto& e : *arr)
-            if (auto* f = e.getArray(); f != nullptr && f->size() >= 4)
+    lastHubTry = juce::Time::getMillisecondCounter();
+    auto s = std::make_unique<juce::DatagramSocket> (false);
+    // JUCE makes datagram sockets reusable; the hub port must be exclusive so only one copy wins.
+    s->setEnablePortReuse (false);
+   #if JUCE_MAC || JUCE_LINUX
+    int off = 0;
+    setsockopt (s->getRawSocketHandle(), SOL_SOCKET, SO_REUSEADDR, &off, sizeof (off));
+   #endif
+    if (s->bindToPort (port, "127.0.0.1")) { hubSocket = std::move (s); peers.clear(); }
+}
+
+void DeskTwin::hubAssign (Peer& pr, const juce::String& peerId)
+{
+    auto taken = [&] (int ch) { for (auto& [k, o] : peers) if (k != peerId && o.ch == ch) return true; return false; };
+    if (pr.wantCh > 0) { pr.ch = pr.wantCh; return; }
+    if (pr.ch > 0 && ! taken (pr.ch)) return;
+    for (int c = 1; c <= 128; ++c) if (! taken (c)) { pr.ch = c; return; }
+    pr.ch = 0;
+}
+
+void DeskTwin::hubIngest (const juce::String& peerId, const juce::var& m)
+{
+    auto& pr = peers[peerId];
+    pr.name = m["name"].toString().substring (0, 40);
+    pr.wantCh = juce::jlimit (0, 128, (int) m["ch"]);
+    pr.s.peak = (float) (double) m["peak"]; pr.s.peak3 = (float) (double) m["peak3"]; pr.s.rms3 = (float) (double) m["rms3"];
+    pr.s.dc = (float) (double) m["dc"]; pr.s.hum = (float) (double) m["hum"]; pr.s.humHz = (int) m["humHz"];
+    pr.seen = juce::Time::getMillisecondCounter();
+    if (pr.s.peak > -0.5f) pr.clipAt = pr.seen;
+    hubAssign (pr, peerId);
+    adoptDesk (m["desk"]);
+}
+
+void DeskTwin::hubBuildMixer()
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    for (auto it = peers.begin(); it != peers.end();)
+        it = now - it->second.seen > peerTimeoutMs ? peers.erase (it) : std::next (it);
+    mixer.clear();
+    for (auto& [k, pr] : peers)
+    {
+        Strip s = pr.s; s.ch = pr.ch; s.id = k; s.name = pr.name; s.clip = now - pr.clipAt < 1500; s.mine = k == id;
+        if (s.ch > 0) mixer.push_back (s);
+    }
+    std::sort (mixer.begin(), mixer.end(), [] (const Strip& a, const Strip& b) { return a.ch < b.ch; });
+}
+
+juce::String DeskTwin::mixerJson() const
+{
+    juce::Array<juce::var> m;
+    for (auto& s : mixer)
+        m.add (juce::Array<juce::var> { s.ch, s.name, s.peak, s.clip ? 1 : 0, s.id, s.peak3, s.rms3, s.dc, s.hum, s.humHz });
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("m", m);
+    auto* dk = new juce::DynamicObject();
+    dk->setProperty ("name", desk.name); dk->setProperty ("ch", desk.ch); dk->setProperty ("rev", desk.rev);
+    o->setProperty ("desk", juce::var (dk));
+    return juce::JSON::toString (juce::var (o), true);
+}
+
+void DeskTwin::timerCallback()
+{
+    measure();
+    const auto now = juce::Time::getMillisecondCounter();
+    const auto report = makeReport (id, getTrackName(), deskChannel->get(), mine, desk, false);
+
+    if (isHub())
+    {
+        hubIngest (id, juce::JSON::parse (report));
+        static thread_local char buf[4096];
+        juce::String ip; int fromPort = 0;
+        while (hubSocket->waitUntilReady (true, 0) == 1)
+        {
+            const int n = hubSocket->read (buf, (int) sizeof (buf), false, ip, fromPort);
+            if (n <= 0) break;
+            const auto msg = juce::JSON::parse (juce::String::fromUTF8 (buf, n));
+            const auto pid = msg["id"].toString();
+            if (pid.isEmpty()) continue;
+            if ((bool) msg["bye"]) { peers.erase (pid); continue; }
+            hubIngest (pid, msg);
+            auto& pr = peers[pid];
+            if (now - pr.lastFull >= 100)   // whole console at most 10x a second per copy
             {
-                Strip s;
-                s.ch = (int) (*f)[0];
-                s.name = (*f)[1].toString().substring (0, 24);
-                s.peakDb = (float) (double) (*f)[2];
-                s.clip = (int) (*f)[3] != 0;
-                s.mine = f->size() > 4 && myId.isNotEmpty() && (*f)[4].toString() == myId;
-                if (s.ch > 0) out.push_back (s);
+                pr.lastFull = now;
+                hubBuildMixer();
+                const auto out = mixerJson();
+                hubSocket->write (ip, fromPort, out.toRawUTF8(), (int) out.getNumBytesAsUTF8());
             }
-    return out;
-}
-
-bool DeskTwinLink::mixerFromApp() const
-{
-    const juce::ScopedLock sl (mixLock);
-    return appSeen() && juce::Time::getMillisecondCounter() - appMixAt < 1500;
-}
-
-juce::String DeskTwinLink::getDeskName() const
-{
-    const juce::ScopedLock sl (mixLock);
-    return mixerFromApp() ? appDesk : juce::String();
-}
-
-std::vector<DeskTwinLink::Strip> DeskTwinLink::getMixer() const
-{
-    if (mixerFromApp()) { const juce::ScopedLock sl (mixLock); return appMix; }
-
-    std::vector<Strip> out;
-    const juce::ScopedLock sl (registryLock());
-    int next = 1;
-    for (auto* p : registry())
-    {
-        Strip s;
-        s.ch = p->deskChannel->get() > 0 ? p->deskChannel->get() : next;
-        next = juce::jmax (next, s.ch) + 1;
-        s.name = p->getTrackName();
-        s.peakDb = p->getLastPeakDb();
-        s.clip = s.peakDb > -0.5f;
-        s.mine = p == this;
-        out.push_back (s);
+        }
+        hubBuildMixer();
+        return;
     }
-    std::sort (out.begin(), out.end(), [] (const Strip& a, const Strip& b) { return a.ch < b.ch; });
-    return out;
+
+    client.write ("127.0.0.1", port, report.toRawUTF8(), (int) report.getNumBytesAsUTF8());
+    static thread_local char reply[32768];
+    while (client.waitUntilReady (true, 0) == 1)
+    {
+        const int n = client.read (reply, (int) sizeof (reply), false);
+        if (n <= 0) break;
+        lastReply = now;
+        const auto v = juce::JSON::parse (juce::String::fromUTF8 (reply, n));
+        if (auto* arr = v["m"].getArray())
+        {
+            std::vector<Strip> mix;
+            for (auto& e : *arr)
+                if (auto* f = e.getArray(); f != nullptr && f->size() >= 10)
+                {
+                    Strip s;
+                    s.ch = (int) (*f)[0]; s.name = (*f)[1].toString(); s.peak = (float) (double) (*f)[2]; s.clip = (int) (*f)[3] != 0;
+                    s.id = (*f)[4].toString(); s.mine = s.id == id; s.peak3 = (float) (double) (*f)[5]; s.rms3 = (float) (double) (*f)[6];
+                    s.dc = (float) (double) (*f)[7]; s.hum = (float) (double) (*f)[8]; s.humHz = (int) (*f)[9];
+                    if (s.ch > 0) mix.push_back (s);
+                }
+            mixer = std::move (mix);
+            adoptDesk (v["desk"]);
+        }
+    }
+    // Hub gone (its track was deleted or the session closed): take over.
+    if (now - lastReply > hubLostMs && now - lastHubTry > 1000) tryBecomeHub();
 }
 
-void DeskTwinLink::getStateInformation (juce::MemoryBlock& dest)
+void DeskTwin::getStateInformation (juce::MemoryBlock& dest)
 {
-    juce::ValueTree t ("DeskTwinLink");
+    juce::ValueTree t ("DeskTwin");
     t.setProperty ("ch", deskChannel->get(), nullptr);
     t.setProperty ("name", getManualName(), nullptr);
+    t.setProperty ("deskName", desk.name, nullptr);
+    t.setProperty ("deskCh", desk.ch, nullptr);
+    t.setProperty ("deskRev", desk.rev, nullptr);
     copyXmlToBinary (*t.createXml(), dest);
 }
 
-void DeskTwinLink::setStateInformation (const void* data, int size)
+void DeskTwin::setStateInformation (const void* data, int size)
 {
     if (auto xml = getXmlFromBinary (data, size))
     {
         const auto t = juce::ValueTree::fromXml (*xml);
         *deskChannel = juce::jlimit (0, 128, (int) t.getProperty ("ch", 0));
         setManualName (t.getProperty ("name", "").toString());
+        if ((int) t.getProperty ("deskCh", 0) > 0)
+            desk = { t.getProperty ("deskName", "").toString(), (int) t.getProperty ("deskCh"), (juce::int64) t.getProperty ("deskRev", 0) };
     }
-    else if (size >= 4) // sessions saved by version 1.0.0
-        *deskChannel = juce::jlimit (0, 128, (int) juce::MemoryInputStream (data, (size_t) size, false).readInt());
 }
 
-juce::AudioProcessorEditor* DeskTwinLink::createEditor() { return new DeskTwinLinkEditor (*this); }
+juce::AudioProcessorEditor* DeskTwin::createEditor() { return new DeskTwinEditor (*this); }
 
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new DeskTwinLink(); }
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new DeskTwin(); }
