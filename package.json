@@ -1,0 +1,40 @@
+{
+  "name": "asp8024-he-console",
+  "productName": "ASP8024-HE Console",
+  "version": "1.0.0",
+  "description": "Recall sheet, live interface metering, Pro Tools track labels and signal-flow diagnostics for an Audient ASP8024 Heritage Edition 48-channel console.",
+  "main": "main.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist:mac": "electron-builder --mac --arm64 --x64 --publish never",
+    "dist:win": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.github.meador793.asp8024-he-console",
+    "productName": "ASP8024-HE Console",
+    "files": ["main.js", "app/**"],
+    "artifactName": "ASP8024-HE-Console-${version}-${os}-${arch}.${ext}",
+    "mac": {
+      "category": "public.app-category.music",
+      "target": ["dmg", "zip"],
+      "sign": { "identity": "-" },
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "ASP8024-HE Console meters the inputs of your audio interface. Audio is never recorded or sent anywhere."
+      }
+    },
+    "win": {
+      "target": ["nsis", "portable"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

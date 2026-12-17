@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASP8024-HE console</title>
+<meta name="claude:search" content="A dark mixing-console dashboard for a 48-channel Audient ASP8024 Heritage Edition analog desk used with Pro Tools. Channel strips start blank and are labelled automatically from Pro Tools track names read over Mackie Control MIDI or a Session Info text export, with live input meters from the audio interface. A diagnostics tab checks signal flow on chosen channels for missing signal, low level, clipping, hum, DC offset and routing mistakes, with an activity log of every change. Similar to a console recall sheet or a DAW mixer window.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#16171a;--panel:#202227;--strip:#2a2c32;--line:#3a3d45;--ink:#ecedef;--dim:#9a9ca5;--acc:#f2a33a;--ok:#46c46e;--warn:#e9c46a;--clip:#ff4d4f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.cond{font-family:"Barlow Condensed",Barlow,sans-serif;letter-spacing:.01em}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--strip);border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:40px;cursor:pointer}
+button:hover{border-color:#5a5e69}:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.pri{background:var(--acc);color:#1a1205;border-color:var(--acc);font-weight:600}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5}
+header h1{font-size:26px;margin:0;line-height:1.05;font-weight:700}
+header h1 small{font-size:15px;color:var(--dim);font-weight:500;margin-left:6px}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:99px;background:var(--strip);border:1px solid var(--line);font-size:14px}
+.dot{width:9px;height:9px;border-radius:50%;background:#666;flex:none}.on .dot{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.io{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-left:auto}
+select{background:var(--strip);border:1px solid var(--line);border-radius:6px;min-height:40px;padding:0 8px;max-width:260px;font-size:16px}
+#clock{color:var(--dim);font-variant-numeric:tabular-nums}
+#ioNote{flex-basis:100%;margin:0;font-size:14px;color:var(--acc)}
+#ioNote:empty{display:none}
+</style>
+<header>
+  <h1>Studio A <small>ASP8024-HE · 48 ch</small></h1>
+  <span class="pill" id="ifPill"><span class="dot"></span><span id="ifText">Interface not connected</span></span>
+  <span class="pill" id="ptPill"><span class="dot"></span><span id="ptText">Pro Tools tracks not read</span></span>
+  <div class="io">
+    <select id="dev" aria-label="Audio interface"><option value="">Default input</option></select>
+    <button id="connect">Connect interface</button>
+    <button id="ptBtn">Read Pro Tools tracks</button>
+    <span id="clock"></span>
+  </div>
+  <p id="ioNote"></p>
+</header>
+
+<style>
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 310px;min-height:calc(100vh - 66px)}
+@media(max-width:900px){.wrap{grid-template-columns:minmax(0,1fr)}}
+main{padding:14px 16px 40px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;align-items:center}
+.tabs button[aria-pressed=true]{background:var(--acc);color:#1a1205;border-color:var(--acc);font-weight:600}
+.tabs .sp{flex:1}
+.tabs label{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--dim)}
+.tabs input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:8px}
+.st{background:var(--strip);border:1px solid var(--line);border-top:4px solid var(--c);border-radius:7px;padding:7px 7px 8px;display:grid;gap:6px;text-align:center}
+.st.idle{opacity:.55}
+.st .num{font-size:12px;color:var(--dim)}
+.st .nm{font-family:"Barlow Condensed",sans-serif;font-weight:700;font-size:17px;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;background:none;border:0;padding:2px;min-height:0}
+.st .nm.blank{color:var(--dim);font-weight:500}
+.st .nm:hover{color:var(--acc)}
+.fz{display:grid;grid-template-columns:1fr 12px;gap:6px;height:150px;align-items:stretch}
+.fz input{writing-mode:vertical-lr;direction:rtl;width:100%;height:100%;accent-color:var(--acc);margin:0}
+.mt{background:#101114;border-radius:3px;position:relative;overflow:hidden}
+.mt i{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(to top,var(--ok) 0 70%,var(--warn) 70% 88%,var(--clip) 88%)}
+.mt b{position:absolute;left:0;right:0;height:2px;background:#fff;bottom:0;opacity:0}
+.mt.off{background:repeating-linear-gradient(45deg,#18191d 0 4px,#24262b 4px 8px)}
+.st .db{font-size:13px;font-variant-numeric:tabular-nums}
+.st .pk{font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+.st .pk.clip{color:var(--clip);font-weight:600}
+.mute{min-height:32px;padding:4px;font-size:13px;font-weight:600}
+.mute[aria-pressed=true]{background:var(--clip);border-color:var(--clip);color:#fff}
+.st.muted .fz{opacity:.45}
+.tags{display:flex;justify-content:center;flex-wrap:wrap;gap:4px;font-size:11px;color:var(--dim);min-height:15px}
+.tags span{border:1px solid var(--line);border-radius:3px;padding:0 4px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tags .hot{color:#ff8a8a;border-color:#7a3434}
+.tags .pt{color:#9cc8f0;border-color:#2f4f6e}
+.hint{font-size:14px;color:var(--dim);margin:0 0 12px}
+</style>
+<div class="wrap">
+<main>
+  <div class="tabs" role="toolbar">
+    <button data-v="ch" aria-pressed="true">Channels 1–48</button>
+    <button data-v="bus" aria-pressed="false">Buses → Pro Tools</button>
+    <button data-v="diag" aria-pressed="false">Diagnostics</button>
+    <span class="sp"></span>
+    <label id="inUseWrap"><input type="checkbox" id="inUse"> Only channels in use</label>
+    <button id="recallBtn">Save / load recall</button>
+  </div>
+  <p class="hint" id="hint"></p>
+  <div id="grid"></div>
+</main>
+
+<style>
+aside{border-left:1px solid var(--line);background:var(--panel);padding:14px;display:flex;flex-direction:column;gap:8px;max-height:calc(100vh - 66px);position:sticky;top:66px;overflow:auto}
+@media(max-width:900px){aside{border-left:0;border-top:1px solid var(--line);position:static;max-height:none}}
+aside h2{margin:0;font-size:20px}
+.lg{background:var(--strip);border:1px solid var(--line);border-left:3px solid var(--k);border-radius:6px;padding:7px 9px;font-size:14px}
+.lg .h{display:flex;justify-content:space-between;font-size:12px;color:var(--dim)}
+.lg .h b{color:var(--k);font-weight:600}
+</style>
+<aside>
+  <h2>Activity</h2>
+  <div id="log"></div>
+</aside>
+</div>
+
+<style>
+.dsel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:10px;margin-bottom:14px}
+.dsel .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.dsel input[type=text]{background:#15161a;border:1px solid var(--line);border-radius:6px;padding:8px;font-size:16px;min-height:40px;width:220px}
+.chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(46px,1fr));gap:5px}
+.chips button{min-height:40px;padding:2px;font-size:13px;border-left:3px solid var(--c)}
+.chips button[aria-pressed=true]{background:#3b2f1a;border-color:var(--acc);border-left-color:var(--c);color:#fff;font-weight:600}
+.flow{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:12px;margin:6px 0}
+.flow span{padding:3px 7px;border-radius:4px;background:#2f3138;color:var(--dim)}
+.flow span.ok{background:#1d3b27;color:#9be2b0}.flow span.warn{background:#4a3c14;color:#f5dc8e}.flow span.fail{background:#4d1d1f;color:#ffb3b4}
+.flow em{color:var(--dim);font-style:normal}
+.dr{background:var(--strip);border:1px solid var(--line);border-left:4px solid var(--v);border-radius:8px;padding:10px 12px;margin-bottom:8px}
+.dr h3{margin:0;font-size:19px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.dr h3 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--dim);font-weight:400}
+.dr h3 .vd{margin-left:auto;font-size:14px;color:var(--v)}
+.dr ul{margin:4px 0 0;padding-left:18px;font-size:14px}
+.dr li b{font-weight:600}
+.sum{display:flex;flex-wrap:wrap;gap:16px;margin:0 0 10px;font-size:15px}
+.sum b{font-size:24px;font-family:"Barlow Condensed",sans-serif;margin-right:4px}
+#prog{height:4px;background:var(--line);border-radius:2px;overflow:hidden}#prog i{display:block;height:100%;width:0;background:var(--acc)}
+</style>
+
+<style>
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:0;width:min(600px,96vw);max-height:92vh}
+dialog::backdrop{background:#000a}
+.dh{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line);border-top:5px solid var(--c,var(--acc));position:sticky;top:0;background:var(--panel);z-index:1}
+.dh h2{margin:0;font-size:24px;flex:1}
+.db2{padding:14px 16px;display:grid;gap:14px}
+fieldset{border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+legend{padding:0 6px;color:var(--dim);font-size:13px}
+label{display:grid;gap:3px;font-size:13px;color:var(--dim)}
+label input:not([type=checkbox]),label select,textarea{background:#15161a;border:1px solid var(--line);border-radius:6px;padding:8px;font-size:16px;color:var(--ink);width:100%;max-width:none}
+label.ck{display:flex;align-items:center;gap:8px;font-size:15px;color:var(--ink)}
+label.ck input{width:20px;height:20px;accent-color:var(--acc)}
+.sw{display:flex;flex-wrap:wrap;gap:6px}
+.sw button{width:34px;height:34px;min-height:0;padding:0;border-radius:50%;background:var(--s)}
+.sw button[aria-pressed=true]{outline:3px solid #fff;outline-offset:1px}
+.df{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;padding:12px 16px;border-top:1px solid var(--line)}
+textarea{min-height:160px;font:13px/1.4 ui-monospace,monospace}
+.steps{margin:0;padding-left:20px;font-size:14px;display:grid;gap:4px}
+.tl{font-size:14px;columns:2 180px;margin:0;padding-left:22px}
+.msg{margin:0;font-size:14px;color:var(--acc)}
+</style>
+<dialog id="ed"><form method="dialog" id="edf"></form></dialog>
+
+<dialog id="pt"><form method="dialog">
+  <div class="dh"><h2>Read Pro Tools tracks</h2><button value="x" aria-label="Close">✕</button></div>
+  <div class="db2">
+    <fieldset style="display:block"><legend>Live from Pro Tools (Mackie Control over MIDI)</legend>
+      <ol class="steps">
+        <li>Mac: open Audio MIDI Setup → MIDI Studio → IAC Driver, tick “Device is online”, and add two ports named <b>PT to Page</b> and <b>Page to PT</b>.</li>
+        <li>Pro Tools: Setup → Peripherals → MIDI Controllers. Add Type <b>MackieControl</b>, Receive From <b>Page to PT</b>, Send To <b>PT to Page</b>, 8 channels.</li>
+        <li>In the desktop app (or Chrome), pick the two ports below and press Read tracks.</li>
+      </ol>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:10px">
+        <label>From Pro Tools <select id="mIn"><option value="">—</option></select></label>
+        <label>To Pro Tools <select id="mOut"><option value="">—</option></select></label>
+        <label>Names on display row <select id="mRow"><option value="0">Top row</option><option value="1">Bottom row</option></select></label>
+      </div>
+      <div class="df" style="padding:10px 0 0;border:0"><button type="button" id="mInit">Allow MIDI</button><button type="button" class="pri" id="mRead">Read tracks</button></div>
+    </fieldset>
+    <fieldset style="display:block"><legend>Or from a Pro Tools export (full names)</legend>
+      <p style="margin:0 0 8px;font-size:14px;color:var(--dim)">In Pro Tools: File → Export → Session Info as Text, with “Include Track EDLs” ticked. Load that file here, or paste track names one per line.</p>
+      <label>Session Info text file <input type="file" id="ptFile" accept=".txt,text/plain"></label>
+      <label style="margin-top:8px">Or paste track names <textarea id="ptPaste" style="min-height:90px" placeholder="Kick In&#10;Kick Out&#10;Snare Top"></textarea></label>
+    </fieldset>
+    <p class="msg" id="ptMsg"></p>
+    <div id="ptList"></div>
+  </div>
+  <div class="df">
+    <button type="button" id="ptUsePaste">Use pasted names</button>
+    <button type="button" class="pri" id="ptApply" disabled>Label channels in session order</button>
+  </div>
+</form></dialog>
+
+<dialog id="rc"><form method="dialog">
+  <div class="dh"><h2>Save / load recall</h2><button value="x" aria-label="Close">✕</button></div>
+  <div class="db2">
+    <p style="margin:0;color:var(--dim);font-size:14px">The whole desk recall (channels, buses, Pro Tools labels and interface mapping) as text. Copy it into your session notes, or paste one back in to restore a session.</p>
+    <textarea id="rcText" aria-label="Recall data"></textarea>
+    <label>Or load a saved .json file <input type="file" id="rcFile" accept=".json,application/json,text/plain"></label>
+    <p class="msg" id="rcMsg"></p>
+  </div>
+  <div class="df">
+    <button type="button" id="rcReset">Clear desk to blank</button>
+    <button type="button" id="rcCopy">Copy</button>
+    <button type="button" class="pri" id="rcLoad">Load pasted recall</button>
+  </div>
+</form></dialog>
+<datalist id="ptTracks"></datalist>
+
+<script>
+{
+const C={grey:'#8b8d98',red:'#e5484d',orange:'#f28c28',yellow:'#e9c46a',green:'#46a758',teal:'#12a594',blue:'#3e8ed0',purple:'#a36bdc',pink:'#e5689f'};
+const blank=()=>({
+  ch:Array.from({length:48},(_,i)=>({n:i+1,name:'',color:'grey',gain:0,v48:false,phase:false,hpf:false,eq:[0,0,0,0],aux:[0,0,0,0,0,0],bus:'',fader:0,mute:false,io:i+1,pt:'',on:false,notes:''})),
+  bus:Array.from({length:24},(_,i)=>({n:i+1,name:'',io:i+1,pt:''})),
+  tracks:[],diag:[],log:[]
+});
+const K='asp8024he-recall-v2';
+let S;
+try{S=JSON.parse(localStorage.getItem(K))}catch{}
+if(!S?.ch?.length)S=blank();
+S={...blank(),...S};
+const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch{}};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const fdb=v=>v<=-60?'−∞':(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+' dB';
+const label=c=>c.name||c.pt||`Channel ${c.n}`;
+const blabel=b=>b.name||b.pt||`Bus ${b.n}`;
+let view='ch';
+
+/* parsers (checked by the asserts at the bottom) */
+const parseRange=t=>{const s=new Set();for(const p of t.split(/[\s,]+/)){const m=p.match(/^(\d+)(?:-(\d+))?$/);if(!m)continue;let a=+m[1],b=+(m[2]||m[1]);if(a>b)[a,b]=[b,a];for(let k=a;k<=b&&k<=48;k++)if(k>=1)s.add(k);}return[...s].sort((a,b)=>a-b);};
+const parseTracks=t=>{const tn=[...t.matchAll(/^TRACK NAME:\s*(.+?)\s*$/gm)].map(m=>m[1]);return tn.length?tn:t.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);};
+
+/* activity log */
+const KC={You:'var(--acc)',Interface:'var(--ok)','Pro Tools':'#7fb4e8',Diagnostics:'#c79bf0'};
+function log(who,what){S.log.unshift({t:Date.now(),who,what});S.log.length=Math.min(S.log.length,200);save();drawLog();}
+function drawLog(){
+  $('log').innerHTML=S.log.length?S.log.map(e=>`<div class="lg" style="--k:${KC[e.who]||'var(--dim)'}"><div class="h"><b>${esc(e.who)}</b><span>${new Date(e.t).toLocaleTimeString()}</span></div>${esc(e.what)}</div>`).join(''):'<p style="color:var(--dim);font-size:14px">Changes, Pro Tools reads, interface connects and diagnostic runs show up here.</p>';
+}
+
+/* main views */
+function draw(){
+  const g=$('grid'),only=$('inUse').checked;
+  $('inUseWrap').hidden=view!=='ch';
+  if(view==='ch'){
+    const list=S.ch.filter(c=>!only||c.on);
+    $('hint').textContent=S.tracks.length?'Names come from Pro Tools unless you type your own. Click a name to edit its recall sheet.':'Channels are blank until you read your Pro Tools tracks. Click any name to edit its recall sheet.';
+    g.className='grid';
+    g.innerHTML=list.length?list.map(c=>`<div class="st${c.mute?' muted':''}${c.on?'':' idle'}" style="--c:${C[c.color]||C.grey}" data-i="${c.n-1}">
+      <span class="num">Ch ${c.n}${c.io?` · In ${c.io}`:''}</span>
+      <button class="nm${c.name||c.pt?'':' blank'}" data-a="edit">${esc(label(c))}</button>
+      <div class="tags">${c.pt&&c.name?`<span class="pt">PT ${esc(c.pt)}</span>`:''}${c.v48?'<span class="hot">48V</span>':''}${c.phase?'<span>Ø</span>':''}${c.bus?`<span>B${esc(c.bus)}</span>`:''}</div>
+      <div class="fz"><input type="range" min="-60" max="10" step="0.5" value="${c.fader}" data-a="fader" aria-label="${esc(label(c))} fader"><div class="mt${c.io?'':' off'}" data-m="${c.io}"><i></i><b></b></div></div>
+      <span class="db">${fdb(c.fader)}</span><span class="pk" data-p="${c.io}">${c.io?'—':'no input'}</span>
+      <button class="mute" data-a="mute" aria-pressed="${c.mute}">MUTE</button></div>`).join(''):'<p class="hint">No channels are marked in use yet. Read your Pro Tools tracks, or tick “In use this session” on a channel.</p>';
+  }else if(view==='bus'){
+    $('hint').textContent='Each multitrack bus feeds one interface input, which feeds one Pro Tools track.';
+    g.className='grid';
+    g.innerHTML=S.bus.map((b,i)=>`<div class="st" style="--c:var(--acc)" data-b="${i}">
+      <span class="num">Bus ${b.n} → In ${b.io||'–'}</span>
+      <button class="nm${b.name||b.pt?'':' blank'}" data-a="bedit">${esc(blabel(b))}</button>
+      <div class="tags">${b.pt?`<span class="pt">PT ${esc(b.pt)}</span>`:''}</div>
+      <div class="fz" style="grid-template-columns:1fr"><div class="mt${b.io?'':' off'}" data-m="${b.io}"><i></i><b></b></div></div>
+      <span class="pk" data-p="${b.io}">${b.io?'—':'no input'}</span></div>`).join('');
+  }else drawDiag();
+  bindMeters();
+}
+$('inUse').onchange=draw;
+$('grid').addEventListener('input',e=>{
+  if(e.target.dataset.a!=='fader')return;
+  const st=e.target.closest('.st'),c=S.ch[st.dataset.i];
+  c._from??=c.fader;c.fader=+e.target.value;st.querySelector('.db').textContent=fdb(c.fader);
+});
+$('grid').addEventListener('change',e=>{
+  if(e.target.dataset.a!=='fader')return;
+  const c=S.ch[e.target.closest('.st').dataset.i];
+  if(c._from!==undefined&&c._from!==c.fader)log('You',`Ch ${c.n} (${label(c)}) fader ${fdb(c._from)} → ${fdb(c.fader)}`);
+  delete c._from;save();
+});
+$('grid').addEventListener('click',e=>{
+  const t=e.target.closest('[data-a]');if(!t)return;
+  const a=t.dataset.a,st=t.closest('.st');
+  if(a==='mute'){const c=S.ch[st.dataset.i];c.mute=!c.mute;log('You',`Ch ${c.n} (${label(c)}) ${c.mute?'muted':'unmuted'}`);draw();}
+  if(a==='edit')openEd(+st.dataset.i);
+  if(a==='bedit')openBus(+st.dataset.b);
+  if(a==='pick'){const n=+t.dataset.n,s=new Set(S.diag);s.has(n)?s.delete(n):s.add(n);S.diag=[...s].sort((x,y)=>x-y);save();drawDiag();}
+  if(a==='sel'){const k=t.dataset.k;S.diag=k==='all'?S.ch.map(c=>c.n):k==='use'?S.ch.filter(c=>c.on).map(c=>c.n):k==='none'?[]:parseRange($('dRange').value);save();drawDiag();}
+  if(a==='run')runDiag();
+});
+document.querySelector('.tabs').addEventListener('click',e=>{
+  const v=e.target.dataset.v;if(!v)return;view=v;
+  document.querySelectorAll('.tabs [data-v]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));draw();
+});
+
+/* channel + bus editors */
+const ed=$('ed'),edf=$('edf');
+const inOpts=sel=>`<option value="0">None</option>`+Array.from({length:64},(_,k)=>`<option value="${k+1}"${+sel===k+1?' selected':''}>Interface in ${k+1}</option>`).join('');
+const EQN=['HF','HMF','LMF','LF'];
+function openEd(i){
+  const c=S.ch[i];
+  edf.innerHTML=`<div class="dh" style="--c:${C[c.color]}"><h2>Ch ${c.n} · ${esc(label(c))}</h2><button value="x" aria-label="Close">✕</button></div>
+  <div class="db2">
+    <fieldset><legend>Channel</legend>
+      <label>Pro Tools track <input id="f_pt" list="ptTracks" value="${esc(c.pt)}" placeholder="Read from Pro Tools"></label>
+      <label>Your own label <input id="f_name" value="${esc(c.name)}" maxlength="16" placeholder="Leave blank to use PT name"></label>
+      <label class="ck" style="grid-column:1/-1"><input id="f_on" type="checkbox"${c.on?' checked':''}> In use this session</label>
+      <div style="grid-column:1/-1"><span style="font-size:13px;color:var(--dim)">Colour</span><div class="sw" id="f_sw">${Object.keys(C).map(k=>`<button type="button" style="--s:${C[k]}" data-c="${k}" aria-label="${k}" aria-pressed="${k===c.color}"></button>`).join('')}</div></div>
+    </fieldset>
+    <fieldset><legend>Preamp</legend>
+      <label>Mic gain (dB) <input id="f_gain" type="number" min="0" max="60" step="1" value="${c.gain}"></label>
+      <label class="ck"><input id="f_v48" type="checkbox"${c.v48?' checked':''}> 48V</label>
+      <label class="ck"><input id="f_phase" type="checkbox"${c.phase?' checked':''}> Phase Ø</label>
+      <label class="ck"><input id="f_hpf" type="checkbox"${c.hpf?' checked':''}> HPF</label>
+    </fieldset>
+    <fieldset><legend>EQ gain (dB)</legend>${EQN.map((n,k)=>`<label>${n} <input id="f_eq${k}" type="number" min="-15" max="15" step="0.5" value="${c.eq[k]}"></label>`).join('')}</fieldset>
+    <fieldset><legend>Aux sends (0–10)</legend>${c.aux.map((v,k)=>`<label>Aux ${k+1} <input id="f_aux${k}" type="number" min="0" max="10" step="0.5" value="${v}"></label>`).join('')}</fieldset>
+    <fieldset><legend>Routing &amp; metering</legend>
+      <label>Multitrack bus(es) <input id="f_bus" value="${esc(c.bus)}" placeholder="e.g. 1 or 13/14"></label>
+      <label>Fader (dB) <input id="f_fader" type="number" min="-60" max="10" step="0.5" value="${c.fader}"></label>
+      <label style="grid-column:1/-1">Meter / feeds <select id="f_io">${inOpts(c.io)}</select></label>
+    </fieldset>
+    <label>Notes <textarea id="f_notes" style="min-height:70px;font:15px Barlow,sans-serif" placeholder="Mic, position, outboard…">${esc(c.notes)}</textarea></label>
+  </div>
+  <div class="df"><button value="x">Cancel</button><button value="ok" class="pri">Save channel</button></div>`;
+  let color=c.color;
+  $('f_sw').onclick=e=>{const k=e.target.dataset.c;if(!k)return;color=k;$('f_sw').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===k));};
+  ed.onclose=()=>{
+    if(ed.returnValue!=='ok')return;
+    const n={pt:$('f_pt').value.trim(),name:$('f_name').value.trim(),on:$('f_on').checked,color,gain:+$('f_gain').value,v48:$('f_v48').checked,phase:$('f_phase').checked,hpf:$('f_hpf').checked,
+      eq:EQN.map((_,k)=>+$('f_eq'+k).value),aux:c.aux.map((_,k)=>+$('f_aux'+k).value),bus:$('f_bus').value.trim(),fader:Math.max(-60,Math.min(10,+$('f_fader').value)),io:+$('f_io').value,notes:$('f_notes').value};
+    if(n.pt&&!c.pt)n.on=true;
+    const ch=[];
+    for(const k in n){const a=c[k],b=n[k];if(JSON.stringify(a)!==JSON.stringify(b))ch.push(k==='v48'?`48V ${b?'on':'off'}`:k==='on'?(b?'in use':'not in use'):k==='fader'?`fader ${fdb(a)} → ${fdb(b)}`:k==='io'?`feeds ${b?'in '+b:'nothing'}`:k==='eq'||k==='aux'?k.toUpperCase()+' changed':k==='notes'?'notes':`${k==='pt'?'PT track':k} ${a===''?'—':a} → ${b===''?'—':b}`);}
+    if(ch.length){Object.assign(c,n);log('You',`Ch ${c.n} (${label(c)}): ${ch.join(', ')}`);draw();}
+  };
+  ed.returnValue='';ed.showModal();
+}
+function openBus(i){
+  const b=S.bus[i];
+  edf.innerHTML=`<div class="dh"><h2>Bus ${b.n} · ${esc(blabel(b))}</h2><button value="x" aria-label="Close">✕</button></div>
+  <div class="db2"><fieldset><legend>Multitrack bus → interface → Pro Tools</legend>
+    <label>Pro Tools track <input id="b_pt" list="ptTracks" value="${esc(b.pt)}"></label>
+    <label>Your own label <input id="b_name" value="${esc(b.name)}" placeholder="Leave blank to use PT name"></label>
+    <label style="grid-column:1/-1">Feeds interface input <select id="b_io">${inOpts(b.io)}</select></label>
+  </fieldset></div>
+  <div class="df"><button value="x">Cancel</button><button value="ok" class="pri">Save bus</button></div>`;
+  ed.onclose=()=>{
+    if(ed.returnValue!=='ok')return;
+    const n={name:$('b_name').value.trim(),pt:$('b_pt').value.trim(),io:+$('b_io').value};
+    if(JSON.stringify(n)!==JSON.stringify({name:b.name,pt:b.pt,io:b.io})){Object.assign(b,n);log('You',`Bus ${b.n} → interface in ${b.io||'none'} → PT "${b.pt||'—'}"`);draw();}
+  };
+  ed.returnValue='';ed.showModal();
+}
+
+/* Pro Tools track names */
+let found=[];
+const fillDatalist=()=>$('ptTracks').innerHTML=S.tracks.map(t=>`<option value="${esc(t)}">`).join('');
+function showFound(src){
+  found=found.filter(Boolean);
+  $('ptList').innerHTML=found.length?`<p style="margin:0 0 6px;font-size:14px">${found.length} tracks from ${esc(src)} → channels 1–${Math.min(found.length,48)}:</p><ol class="tl">${found.map(t=>`<li>${esc(t)}</li>`).join('')}</ol>`:'';
+  $('ptApply').disabled=!found.length;
+  $('ptApply').dataset.src=src;
+}
+function applyTracks(list,src){
+  S.tracks=list;
+  S.ch.forEach((c,i)=>{c.pt=list[i]||'';c.on=!!c.pt;});
+  S.bus.forEach((b,i)=>{b.pt=list[i]||'';});
+  S.diag=S.ch.filter(c=>c.on).map(c=>c.n);
+  fillDatalist();setPt();
+  log('Pro Tools',`Labelled ${Math.min(list.length,48)} channels from ${src}${list.length>48?` (${list.length-48} extra tracks ignored)`:''}`);
+  draw();
+}
+const setPt=()=>{$('ptPill').classList.toggle('on',S.tracks.length>0);$('ptText').textContent=S.tracks.length?`Pro Tools · ${S.tracks.length} tracks`:'Pro Tools tracks not read';};
+$('ptBtn').onclick=()=>{$('ptMsg').textContent='';found=[];showFound('');$('pt').showModal();};
+$('ptFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;found=parseTracks(await f.text());$('ptMsg').textContent=found.length?'':'No track names found in that file.';showFound(f.name);};
+$('ptUsePaste').onclick=()=>{found=parseTracks($('ptPaste').value);$('ptMsg').textContent=found.length?'':'Paste at least one track name.';showFound('pasted list');};
+$('ptApply').onclick=()=>{applyTracks(found,$('ptApply').dataset.src||'Pro Tools');$('pt').close();};
+
+/* Mackie Control emulation over Web MIDI */
+let midi,mIn,mOut;const lcd=Array(112).fill(' ');
+const MCU=[0xF0,0,0,0x66,0x14];
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function midiInit(){
+  if(!navigator.requestMIDIAccess){$('ptMsg').textContent='This browser has no Web MIDI. Use the desktop app or Chrome on the studio computer, or load a Session Info export below.';return false;}
+  try{midi=await navigator.requestMIDIAccess({sysex:true});}catch{$('ptMsg').textContent='MIDI access was refused here. Use the desktop app, or open the downloaded file in Chrome and allow MIDI, or load a Session Info export below.';return false;}
+  const opt=(m,want)=>'<option value="">—</option>'+[...m.values()].map(p=>`<option value="${esc(p.id)}"${p.name.toLowerCase().includes(want)?' selected':''}>${esc(p.name)}</option>`).join('');
+  $('mIn').innerHTML=opt(midi.inputs,'pt to page');$('mOut').innerHTML=opt(midi.outputs,'page to pt');
+  $('ptMsg').textContent=midi.inputs.size?'MIDI ready. Check the two ports, then Read tracks.':'No MIDI ports found. Set up the IAC ports in step 1.';
+  return true;
+}
+function onMidi(e){
+  const d=e.data;
+  if(d[0]!==0xF0||d[1]!==0||d[2]!==0||d[3]!==0x66)return;
+  const cmd=d[5];
+  if(cmd===0x12){for(let k=0;7+k<d.length-1;k++){const p=d[6]+k;if(p<112)lcd[p]=String.fromCharCode(d[7+k]);}}
+  // handshake: answer host query and connection challenge like a real MCU
+  if(cmd===0x00)mOut?.send([...MCU,0x01,...[49,50,51,52,53,54,55],1,2,3,4,0xF7]);
+  if(cmd===0x02)mOut?.send([...MCU,0x03,...[49,50,51,52,53,54,55],0xF7]);
+}
+const press=async note=>{mOut.send([0x90,note,0x7F]);await sleep(20);mOut.send([0x90,note,0]);await sleep(60);};
+const strips=row=>Array.from({length:8},(_,s)=>lcd.slice(row*56+s*7,row*56+s*7+6).join('').trim());
+$('mInit').onclick=midiInit;
+$('mRead').onclick=async()=>{
+  if(!midi&&!(await midiInit()))return;
+  mIn=midi.inputs.get($('mIn').value);mOut=midi.outputs.get($('mOut').value);
+  if(!mIn||!mOut){$('ptMsg').textContent='Pick both MIDI ports first.';return;}
+  mIn.onmidimessage=onMidi;
+  const row=+$('mRow').value;
+  $('ptMsg').textContent='Reading tracks from Pro Tools…';
+  for(let k=0;k<20;k++)await press(0x2E);
+  await sleep(600);
+  found=[];let prev='';
+  // shortcut: Pro Tools' last bank may repeat tracks if it pads to 8; we stop on a repeated bank, check the list before applying
+  for(let b=0;b<16;b++){
+    const s=strips(row),key=s.join('|');
+    if(!s.some(Boolean)||key===prev)break;
+    found.push(...s);prev=key;
+    await press(0x2F);await sleep(500);
+  }
+  $('ptMsg').textContent=found.filter(Boolean).length?'Mackie Control shows 6-character names. For full names, use the Session Info export below.':'Nothing came back. Check the Pro Tools peripheral setup and the port choices, or try the other display row.';
+  showFound('Pro Tools (Mackie Control)');
+};
+
+/* diagnostics */
+let res={},running=false;
+const FLOW=['Source','Preamp','EQ','Fader','Bus','Interface in','Pro Tools'];
+function drawDiag(){
+  const g=$('grid');g.className='';
+  $('hint').textContent='Pick the channels this session uses, then run a check while the sources are making sound (players playing, or a tone/talk into each mic).';
+  const sel=new Set(S.diag),list=S.ch.filter(c=>sel.has(c.n)),R=list.map(c=>res[c.n]).filter(Boolean);
+  const cnt=v=>R.filter(r=>r.v===v).length;
+  g.innerHTML=`<div class="dsel">
+    <div class="row"><b style="font-size:15px">${sel.size} of 48 selected</b>
+      <button data-a="sel" data-k="use">In use (${S.ch.filter(c=>c.on).length})</button><button data-a="sel" data-k="all">All</button><button data-a="sel" data-k="none">None</button>
+      <input type="text" id="dRange" placeholder="e.g. 1-8, 13, 17-24" aria-label="Channel range"><button data-a="sel" data-k="range">Select range</button>
+      <span style="flex:1"></span><button class="pri" data-a="run"${running?' disabled':''}>${running?'Listening…':'Run check (3 s)'}</button></div>
+    <div id="prog"><i></i></div>
+    <div class="chips">${S.ch.map(c=>`<button data-a="pick" data-n="${c.n}" aria-pressed="${sel.has(c.n)}" style="--c:${c.on?C[c.color]==C.grey?'var(--ok)':C[c.color]:'transparent'}" title="${esc(label(c))}">${c.n}</button>`).join('')}</div>
+  </div>
+  ${R.length?`<div class="sum"><span><b style="color:var(--clip)">${cnt('fail')}</b>problems</span><span><b style="color:var(--warn)">${cnt('warn')}</b>warnings</span><span><b style="color:var(--ok)">${cnt('ok')}</b>passing</span></div>`:''}
+  ${list.length?list.map(c=>diagRow(c,res[c.n])).join(''):'<p class="hint">No channels selected. Use “In use”, a range, or tap channel numbers.</p>'}`;
+}
+function diagRow(c,r){
+  const v=r?.v||'idle',col={fail:'var(--clip)',warn:'var(--warn)',ok:'var(--ok)',idle:'var(--line)'}[v];
+  const nodes=r?.nodes||{};
+  return `<div class="dr" style="--v:${col}"><h3>Ch ${c.n} · ${esc(label(c))} <small>In ${c.io||'–'}${c.pt?` → PT ${esc(c.pt)}`:''}${r?.peak!=null?` · peak ${r.peak>-99?r.peak.toFixed(1)+' dBFS':'−∞'}`:''}</small><span class="vd">${{fail:'Problem',warn:'Check',ok:'Passing',idle:'Not checked'}[v]}</span></h3>
+    <div class="flow">${FLOW.map((f,k)=>`${k?'<em>→</em>':''}<span class="${nodes[f]||''}">${f}</span>`).join('')}</div>
+    ${r?.issues.length?`<ul>${r.issues.map(x=>`<li><b>${esc(x[0])}:</b> ${esc(x[1])}</li>`).join('')}</ul>`:''}</div>`;
+}
+function judge(c,m){
+  const iss=[],nodes={},set=(n,v)=>{if(v==='fail'||nodes[n]!=='fail')nodes[n]=v;};
+  const add=(lvl,node,t,h)=>{iss.push([t,h]);set(node,lvl);};
+  if(c.mute)add('fail','Fader','Muted on the desk recall','Unmute the channel, or update the sheet if the desk isn’t actually muted.');
+  if(c.fader<=-60)add('fail','Fader','Fader at −∞ on the recall','If this channel feeds the bus post-fader, nothing will reach the interface. Bring the fader up or route pre-fader/direct out.');
+  if(!c.io)add('warn','Interface in','No interface input mapped','Set which interface input this channel feeds so it can be metered.');
+  else if(chans&&c.io>chans)add('fail','Interface in',`Interface in ${c.io} doesn’t exist`,`The connected interface opened ${chans} inputs. Check the mapping, the interface’s channel count, or Chrome’s device choice.`);
+  const share=S.ch.filter(o=>o.n!==c.n&&o.io&&o.io===c.io&&S.diag.includes(o.n));
+  if(c.io&&share.length)add('warn','Bus',`Shares interface in ${c.io} with Ch ${share.map(o=>o.n).join(', ')}`,'Fine if they’re meant to sum on one bus; otherwise one is mis-patched.');
+  if(!c.pt)add('warn','Pro Tools','No Pro Tools track mapped','Read Pro Tools tracks, or set the track on this channel.');
+  if(m){
+    if(m.peak<-60){add('fail','Interface in','No signal at the interface',`Nothing above −60 dBFS on in ${c.io}. Walk the chain: source playing and cable seated → ${c.v48?'48V on':'48V if it’s a condenser'} → preamp gain up → not muted, fader up → routed to bus ${c.bus||'(none set)'} with bus trim up → patch from bus/direct out to interface in ${c.io} → interface input not muted or padded.`);['Source','Preamp','Fader','Bus'].forEach(n=>nodes[n]??='warn');}
+    else if(m.peak<-40)add('warn','Preamp',`Very low level (${m.peak.toFixed(1)} dBFS peak)`,'Raise preamp gain; check for a pad, a mic plugged into a line input, a bus trim turned down, or the interface input set to −10.');
+    else if(m.peak>-0.5)add('fail','Interface in','Clipping at the interface','Lower the preamp gain or bus trim, or check the interface input trim/pad. The desk has more headroom than the converter.');
+    else if(m.peak>-6)add('warn','Interface in',`Hot level (${m.peak.toFixed(1)} dBFS peak)`,'Little headroom left for louder takes. Back the gain off a few dB.');
+    if(m.peak>-60&&Math.abs(m.dc)>0.02)add('warn','Interface in','DC offset on the signal','Often a faulty cable or converter input, or 48V into an unbalanced line source. Swap the cable or turn 48V off.');
+    if(m.peak>-60&&m.hum>0.5&&m.rms<-25)add('warn','Source',`Mains hum (${m.humHz} Hz)`,'Likely a ground loop, unbalanced cable or bad shield. Try a DI ground lift, a different cable or power outlet.');
+    if(m.peak>=-60&&!iss.length)nodes[FLOW[0]]=nodes.Preamp=nodes.EQ=nodes.Fader=nodes.Bus=nodes['Interface in']='ok';
+    if(m.peak>=-60)['Source','Preamp','EQ','Fader','Bus','Interface in'].forEach(n=>nodes[n]??='ok');
+    if(m.peak>=-60&&c.pt)iss.push(['Pro Tools side','Signal reaches the interface. If Pro Tools shows nothing, check the track input is In '+c.io+', the track is record-armed or input-monitoring, and the I/O Setup input paths.']);
+  }else if(c.io&&!(chans&&c.io>chans))iss.push(['Signal not checked','Connect the interface to test level, clipping, hum and DC offset.']);
+  if(c.pt&&!nodes['Pro Tools'])nodes['Pro Tools']='ok';
+  const real=iss.filter(x=>x[0]!=='Pro Tools side'&&x[0]!=='Signal not checked');
+  return{v:Object.values(nodes).includes('fail')?'fail':real.length?'warn':'ok',issues:iss,nodes,peak:m?.peak};
+}
+async function runDiag(){
+  if(running)return;
+  const list=S.ch.filter(c=>S.diag.includes(c.n));
+  if(!list.length)return;
+  running=true;drawDiag();
+  const acc={};
+  if(an.length){
+    const t0=performance.now(),fd=new Float32Array(an[0].frequencyBinCount);
+    while(performance.now()-t0<3000){
+      for(const c of list){
+        const a=an[c.io-1];if(!a)continue;
+        const m=acc[c.n]??={peak:0,sum:0,sq:0,n:0,f50:0,f60:0,tot:0};
+        a.getFloatTimeDomainData(buf);
+        for(let k=0;k<buf.length;k++){const v=buf[k],x=Math.abs(v);if(x>m.peak)m.peak=x;m.sum+=v;m.sq+=v*v;}
+        m.n+=buf.length;
+        a.getFloatFrequencyData(fd);
+        const hz=ctx.sampleRate/a.fftSize,pw=f=>{const i=Math.round(f/hz);let s=0;for(let j=i-1;j<=i+1;j++)s+=10**(fd[j]/10);return s;};
+        m.f50+=pw(50)+pw(100)+pw(150);m.f60+=pw(60)+pw(120)+pw(180);
+        for(let j=Math.ceil(20/hz);j<2000/hz;j++)m.tot+=10**(fd[j]/10);
+      }
+      $('prog').firstChild.style.width=Math.min(100,(performance.now()-t0)/30)+'%';
+      await sleep(100);
+    }
+  }
+  for(const c of list){
+    const m=acc[c.n],meas=m&&{peak:m.peak>0?20*Math.log10(m.peak):-99,rms:10*Math.log10(m.sq/m.n||1e-12),dc:m.sum/m.n,hum:Math.max(m.f50,m.f60)/(m.tot||1),humHz:m.f60>=m.f50?60:50};
+    res[c.n]=judge(c,meas);
+  }
+  running=false;
+  const f=list.filter(c=>res[c.n].v==='fail').length,w=list.filter(c=>res[c.n].v==='warn').length;
+  log('Diagnostics',`Checked ${list.length} channel${list.length>1?'s':''}${an.length?'':' (recall only, interface not connected)'}: ${f} problem${f===1?'':'s'}, ${w} warning${w===1?'':'s'}`);
+  if(view==='diag')drawDiag();
+}
+
+/* recall save / load */
+const rc=$('rc');
+$('recallBtn').onclick=()=>{const {log:_,...d}=S;$('rcText').value=JSON.stringify(d,null,1);$('rcMsg').textContent='';rc.showModal();};
+$('rcCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('rcText').value);$('rcMsg').textContent='Copied.';}catch{$('rcText').select();$('rcMsg').textContent='Copy was blocked here. The text is selected; copy it by hand.';}};
+const load=txt=>{
+  try{const d=JSON.parse(txt);if(!Array.isArray(d.ch)||!Array.isArray(d.bus))throw 0;S={...blank(),...d,log:S.log};res={};fillDatalist();setPt();log('You','Loaded a saved recall');draw();rc.close();}
+  catch{$('rcMsg').textContent='That doesn’t look like a recall from this page.';}
+};
+$('rcLoad').onclick=()=>load($('rcText').value);
+$('rcFile').onchange=async e=>{const f=e.target.files[0];if(f)load(await f.text());};
+$('rcReset').onclick=()=>{const l=S.log;S=blank();S.log=l;res={};fillDatalist();setPt();log('You','Cleared the desk to blank channels');draw();rc.close();};
+
+/* audio interface metering */
+let ctx,an=[],chans=0,meters=[];
+const buf=new Float32Array(4096);
+function bindMeters(){
+  meters=[...document.querySelectorAll('[data-m]')].map(m=>({bar:m.querySelector('i'),pk:m.querySelector('b'),io:+m.dataset.m,txt:m.closest('.st').querySelector(`[data-p="${m.dataset.m}"]`),hold:-99,ht:0,clip:0}));
+}
+async function listDevs(){
+  try{
+    const ds=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
+    const cur=$('dev').value;
+    $('dev').innerHTML='<option value="">Default input</option>'+ds.map(d=>`<option value="${esc(d.deviceId)}">${esc(d.label||'Input '+d.deviceId.slice(0,6))}</option>`).join('');
+    $('dev').value=cur;
+  }catch{}
+}
+async function connect(){
+  $('ioNote').textContent='';
+  if(!navigator.mediaDevices?.getUserMedia){$('ioNote').textContent='This viewer has no access to audio inputs. Use the desktop app, or open the HTML file in Chrome on the studio computer, to meter your interface.';return;}
+  try{
+    const id=$('dev').value;
+    const st=await navigator.mediaDevices.getUserMedia({audio:{deviceId:id?{exact:id}:undefined,channelCount:{ideal:64},echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    const tr=st.getAudioTracks()[0];
+    chans=tr.getSettings().channelCount||2;
+    ctx?.close();
+    ctx=new AudioContext({latencyHint:'playback'});
+    const src=ctx.createMediaStreamSource(st),sp=ctx.createChannelSplitter(chans);
+    src.channelInterpretation='discrete';src.connect(sp);
+    an=Array.from({length:chans},(_,k)=>{const a=ctx.createAnalyser();a.fftSize=4096;a.smoothingTimeConstant=0;sp.connect(a,k);return a;});
+    $('ifPill').classList.add('on');
+    $('ifText').textContent=`${tr.label||'Interface'} · ${chans} in`;
+    log('Interface',`Connected to ${tr.label||'audio interface'} with ${chans} input${chans>1?'s':''}`);
+    if(chans<=2)$('ioNote').textContent='The browser opened only 2 channels. Pick the interface by name above (not an aggregate or default device) and reconnect; on Mac, Chrome gives the most channels.';
+    listDevs();
+  }catch(err){
+    $('ioNote').textContent=err?.name==='NotAllowedError'||err?.name==='SecurityError'
+      ?'Audio input access is blocked in this viewer. Use the desktop app, or open the HTML file in Chrome on the studio computer, then press Connect interface.'
+      :'Couldn’t open that input: '+(err?.message||err);
+  }
+}
+$('connect').onclick=connect;
+navigator.mediaDevices?.addEventListener?.('devicechange',listDevs);
+function tick(){
+  const now=performance.now();
+  for(const x of meters){
+    const a=an[x.io-1];
+    if(!a){x.bar.style.height='0';continue;}
+    a.getFloatTimeDomainData(buf);
+    let p=0;for(let k=0;k<buf.length;k++){const v=Math.abs(buf[k]);if(v>p)p=v;}
+    const db=p>0?20*Math.log10(p):-99,h=Math.max(0,Math.min(100,(db+60)/60*100));
+    x.bar.style.height=h+'%';
+    if(db>x.hold||now-x.ht>1500){x.hold=db;x.ht=now;x.pk.style.opacity=db>-60?1:0;x.pk.style.bottom=h+'%';}
+    if(db>-0.5)x.clip=now;
+    if(x.txt){const c=now-x.clip<2000;x.txt.textContent=c?'CLIP':x.hold>-60?x.hold.toFixed(1)+' dBFS':'−∞';x.txt.classList.toggle('clip',c);}
+  }
+  requestAnimationFrame(tick);
+}
+
+/* self-checks for the parsers and the judge */
+console.assert(parseRange('1-3, 7 10-8 60').join()==='1,2,3,7,8,9,10','parseRange');
+console.assert(parseTracks('X\nTRACK NAME:\tKick In\nfoo\nTRACK NAME:\tSnare \n').join('|')==='Kick In|Snare','parseTracks session info');
+console.assert(parseTracks('A\n\n B \n').join('|')==='A|B','parseTracks lines');
+console.assert(judge({...blank().ch[0],pt:'K',mute:true},null).v==='fail','judge mute');
+console.assert(judge({...blank().ch[0],pt:'K'},{peak:-12,rms:-30,dc:0,hum:0,humHz:60}).v==='ok','judge ok');
+
+const clk=()=>$('clock').textContent=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+setInterval(clk,10000);clk();
+fillDatalist();setPt();draw();drawLog();listDevs();requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>
