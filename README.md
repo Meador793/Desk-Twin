@@ -2,9 +2,11 @@
 
 ![DeskTwin mixer page: every console channel with green LED meters, a red clipping meter and DAW track names](docs/images/mixer.jpg)
 
-| Signal Flow | This Track | Console |
-|---|---|---|
-| ![Signal flow page](docs/images/flow.jpg) | ![This Track page](docs/images/track.jpg) | ![Console picker](docs/images/console.jpg) |
+![DeskTwin signal flow troubleshooting page: the setup from sources to console to routing to interface to DAW, with a lane per track marking where the signal stops](docs/images/flow.jpg)
+
+| This Track | Console |
+|---|---|
+| ![This Track page](docs/images/track.jpg) | ![Console picker](docs/images/console.jpg) |
 
 **[Download the latest release](../../releases/latest)** · **[Website](https://meador793.github.io/Desk-Twin/)**
 
