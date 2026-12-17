@@ -30,14 +30,53 @@ jobs:
         run: cmake -S plugin -B build
       - name: Build VST3, AU and AAX
         run: cmake --build build --config Release --target DeskTwinLink_All
+      # Developer ID signing + notarization. Skipped (ad-hoc signed) until the repo secrets
+      # MACOS_CERT_P12, MACOS_CERT_PASSWORD, APPLE_ID, APPLE_APP_PASSWORD and APPLE_TEAM_ID exist.
+      - name: Import Developer ID certificate (Mac)
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          [ -n "$MACOS_CERT_P12" ] || { echo "No signing secrets: ad-hoc signing only"; exit 0; }
+          kc="$RUNNER_TEMP/sign.keychain-db"; kp=$(uuidgen)
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kp" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kp" "$kc"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$kc"
+          security set-key-partition-list -S apple-tool:,apple: -k "$kp" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          id=$(security find-identity -v -p codesigning "$kc" | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')
+          [ -n "$id" ] || { echo "::error::No 'Developer ID Application' certificate in MACOS_CERT_P12"; exit 1; }
+          echo "SIGN_ID=$id" >> "$GITHUB_ENV"
       - name: Package (Mac)
         if: runner.os == 'macOS'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           v=$(cat VERSION)
           cd build/DeskTwinLink_artefacts/Release
           lipo "VST3/DeskTwin.vst3/Contents/MacOS/DeskTwin" -verify_arch arm64 x86_64
           mkdir pkg
-          for b in VST3/DeskTwin.vst3 AU/DeskTwin.component; do codesign --force --deep -s - "$b"; cp -R "$b" pkg/; done
+          for b in VST3/DeskTwin.vst3 AU/DeskTwin.component; do
+            if [ -n "$SIGN_ID" ]; then codesign --force --deep --timestamp --options runtime -s "$SIGN_ID" "$b"
+            else codesign --force --deep -s - "$b"; fi
+            codesign --verify --deep --strict "$b"
+            cp -R "$b" pkg/
+          done
+          if [ -n "$SIGN_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
+            ditto -c -k --keepParent pkg/DeskTwin.vst3 n1.zip; ditto -c -k --keepParent pkg/DeskTwin.component n2.zip
+            for z in n1.zip n2.zip; do
+              xcrun notarytool submit "$z" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m | tee out.txt
+              grep -q "status: Accepted" out.txt || { echo "::error::Notarization rejected"; exit 1; }
+            done
+            xcrun stapler staple pkg/DeskTwin.vst3 && xcrun stapler staple pkg/DeskTwin.component
+            spctl -a -vvv -t install pkg/DeskTwin.vst3 || true
+          fi
           cp "$GITHUB_WORKSPACE/plugin/INSTALL.txt" pkg/
           # AAX is built to prove it compiles but only ships once PACE-signed.
           (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-$v-mac.zip" .)
