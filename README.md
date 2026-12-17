@@ -21,16 +21,17 @@ The first copy loaded becomes the hub on `127.0.0.1:47800` (UDP, this computer o
 
 ## Download
 
-No building needed: download the zip for your computer, unzip it and copy the plug-in into place.
+No building needed: download the zip for your computer, unzip it and copy the plug-in into place. A plug-in is compiled separately for Mac and Windows, so pick the one for your computer.
 
 | Computer | Download | Works in |
 |---|---|---|
 | **Mac** (Apple Silicon and Intel) | **[DeskTwin-Mac.zip](https://github.com/Meador793/Desk-Twin/releases/latest/download/DeskTwin-Mac.zip)** | Logic, GarageBand (AU) · Ableton, Cubase, FL Studio, Studio One, REAPER, Bitwig and more (VST3) |
 | **Windows** (64-bit) | **[DeskTwin-Windows.zip](https://github.com/Meador793/Desk-Twin/releases/latest/download/DeskTwin-Windows.zip)** | Ableton, Cubase, FL Studio, Studio One, REAPER, Bitwig and more (VST3) |
-| **Pro Tools** (Mac) | **[DeskTwin-AAX-ProTools-Audient-ASP8024-HE-Mac.zip](https://github.com/Meador793/Desk-Twin/releases/latest/download/DeskTwin-AAX-ProTools-Audient-ASP8024-HE-Mac.zip)** | Pro Tools edition preset to the Audient ASP8024-HE. Loads once Avid/PACE signing is done |
+| **Pro Tools** (Mac and Windows) | **[DeskTwin-AAX.zip](https://github.com/Meador793/Desk-Twin/releases/latest/download/DeskTwin-AAX.zip)** | Pro Tools (AAX). Loads once Avid/PACE signing is done |
 
 **Install on Mac:** copy `DeskTwin.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `DeskTwin.component` to `~/Library/Audio/Plug-Ins/Components/`, then restart your DAW.
 **Install on Windows:** copy the `DeskTwin.vst3` folder to `C:\Program Files\Common Files\VST3\`, then restart your DAW.
+**Install for Pro Tools:** copy `DeskTwin.aaxplugin` from the `Mac` or `Windows` folder to Pro Tools' Plug-Ins folder (see `AAX-README.txt` in the zip).
 
 Then insert DeskTwin on each track you record from the desk and pick your console on the CONSOLE page. All versions: [Releases](../../releases).
 

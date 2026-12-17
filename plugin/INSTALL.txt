@@ -9,7 +9,7 @@ Tracks you add later appear as soon as you insert DeskTwin on them.
 
 Which file for which DAW
   Logic Pro, GarageBand ........ AU    (DeskTwin.component). Logic loads only AU.
-  Pro Tools .................... AAX   (coming once Avid signing is complete)
+  Pro Tools .................... AAX   (separate download: DeskTwin-AAX.zip, Mac and Windows)
   Cubase, Nuendo ............... VST3  (DeskTwin.vst3)
   Ableton Live ................. VST3, or AU on Mac
   FL Studio .................... VST3, or AU on Mac

@@ -80,22 +80,17 @@ jobs:
             spctl -a -vvv -t install pkg/DeskTwin.vst3 || true
           fi
           cp "$GITHUB_WORKSPACE/plugin/INSTALL.txt" pkg/
-          # AAX is built to prove it compiles but only ships once PACE-signed.
           (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-Mac.zip" .)
-      # Pro Tools edition preset to the Audient ASP8024-HE, built on the same Mac (one macOS runner
-      # instead of two: a second one often waited 15 min for a free machine and was cancelled).
-      # Needs PACE signing for regular Pro Tools (see AAX-README.txt).
-      - name: Build Pro Tools AAX, Audient edition (Mac)
+      # Pro Tools AAX (no console preset, same as the other formats). Ad-hoc signed here;
+      # PACE's wraptool re-signs it with the Developer ID when it's wrapped (see AAX-README.txt).
+      - name: Package AAX (Mac)
         if: runner.os == 'macOS'
         run: |
-          cmake -S plugin -B build-aax -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DDT_DESK_NAME="Audient ASP8024-HE" -DDT_DESK_CH=48
-          cmake --build build-aax --config Release --target DeskTwinLink_AAX
-          cd build-aax/DeskTwinLink_artefacts/Release/AAX
-          lipo "DeskTwin.aaxplugin/Contents/MacOS/DeskTwin" -verify_arch arm64 x86_64
-          codesign --force --deep -s - "DeskTwin.aaxplugin"
-          mkdir pkg && cp -R "DeskTwin.aaxplugin" pkg/
-          cp "$GITHUB_WORKSPACE/plugin/AAX-README.txt" "$GITHUB_WORKSPACE/plugin/sign-aax.sh" pkg/
-          (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-AAX-ProTools-Audient-ASP8024-HE-Mac.zip" .)
+          a=build/DeskTwinLink_artefacts/Release/AAX/DeskTwin.aaxplugin
+          lipo "$a/Contents/MacOS/DeskTwin" -verify_arch arm64 x86_64
+          codesign --force --deep -s - "$a"
+          mkdir -p aax/Mac && cp -R "$a" aax/Mac/
+          (cd aax && zip -qry ../aax-Mac.zip Mac)  # zip keeps the executable bit; artifacts don't
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -105,10 +100,15 @@ jobs:
           Copy-Item -Recurse "build/DeskTwinLink_artefacts/Release/VST3/DeskTwin.vst3" pkg/
           Copy-Item plugin/INSTALL.txt pkg/
           Compress-Archive -Path pkg/* -DestinationPath "DeskTwin-Windows.zip"
+          New-Item -ItemType Directory aax/Windows -Force | Out-Null
+          Copy-Item -Recurse "build/DeskTwinLink_artefacts/Release/AAX/DeskTwin.aaxplugin" aax/Windows/
+          Compress-Archive -Path aax/Windows -DestinationPath "aax-Windows.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: plugins-${{ matrix.name }}
-          path: DeskTwin-*.zip
+          path: |
+            DeskTwin-*.zip
+            aax-*.zip
 
   release:
     needs: [plugins]
@@ -125,4 +125,15 @@ jobs:
         run: |
           v=$(cat VERSION)
           gh release view "v$v" >/dev/null 2>&1 || gh release create "v$v" --title "DeskTwin v$v" --notes-file RELEASE_NOTES.md
-          gh release upload "v$v" out/* --clobber
+          gh release edit "v$v" --notes-file RELEASE_NOTES.md
+          # One Pro Tools download with both Mac and Windows inside.
+          mkdir aax && for z in out/aax-*.zip; do unzip -q "$z" -d aax; done && rm out/aax-*.zip
+          test -d aax/Mac/DeskTwin.aaxplugin && test -d aax/Windows/DeskTwin.aaxplugin
+          cp plugin/AAX-README.txt plugin/sign-aax.sh aax/
+          (cd aax && zip -qry ../out/DeskTwin-AAX.zip .)
+          gh release upload "v$v" out/*.zip --clobber
+          # Remove files from older builds whose names are no longer made (e.g. renamed zips).
+          keep=$(cd out && ls *.zip)
+          gh release view "v$v" --json assets --jq '.assets[].name' | while read -r n; do
+            echo "$keep" | grep -qxF "$n" || gh release delete-asset "v$v" "$n" -y
+          done
