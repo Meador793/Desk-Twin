@@ -1,5 +1,13 @@
 # DeskTwin
 
+![DeskTwin mixer page: every console channel with green LED meters, a red clipping meter and DAW track names](docs/images/mixer.jpg)
+
+| Signal Flow | This Track | Console |
+|---|---|---|
+| ![Signal flow page](docs/images/flow.jpg) | ![This Track page](docs/images/track.jpg) | ![Console picker](docs/images/console.jpg) |
+
+**[Download the latest release](../../releases/latest)** · **[Website](https://meador793.github.io/Desk-Twin/)**
+
 Free, open-source plug-in (VST3, AU, AAX) for analog consoles. Insert it on each track you record from the desk and every copy shares one view of the whole console:
 
 - **Mixer**: every channel of your console with green/red LED meters, peak hold, clip lamps and the DAW's track names. Tracks you add mid-session appear as soon as DeskTwin is on them.
@@ -31,7 +39,7 @@ Every push to `main` builds the Mac (universal) and Windows zips plus the Audien
 
 ## Website
 
-`website/` is the static DeskTwin site (deploys as-is on Vercel or any static host).
+`docs/` is the GitHub Pages site (Settings → Pages → Deploy from a branch → `main` / `/docs`). `website/` is the same site for Vercel or any static host.
 
 ## Licence
 
