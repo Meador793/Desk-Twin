@@ -82,6 +82,20 @@ jobs:
           cp "$GITHUB_WORKSPACE/plugin/INSTALL.txt" pkg/
           # AAX is built to prove it compiles but only ships once PACE-signed.
           (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-Mac.zip" .)
+      # Pro Tools edition preset to the Audient ASP8024-HE, built on the same Mac (one macOS runner
+      # instead of two: a second one often waited 15 min for a free machine and was cancelled).
+      # Needs PACE signing for regular Pro Tools (see AAX-README.txt).
+      - name: Build Pro Tools AAX, Audient edition (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S plugin -B build-aax -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DDT_DESK_NAME="Audient ASP8024-HE" -DDT_DESK_CH=48
+          cmake --build build-aax --config Release --target DeskTwinLink_AAX
+          cd build-aax/DeskTwinLink_artefacts/Release/AAX
+          lipo "DeskTwin.aaxplugin/Contents/MacOS/DeskTwin" -verify_arch arm64 x86_64
+          codesign --force --deep -s - "DeskTwin.aaxplugin"
+          mkdir pkg && cp -R "DeskTwin.aaxplugin" pkg/
+          cp "$GITHUB_WORKSPACE/plugin/AAX-README.txt" "$GITHUB_WORKSPACE/plugin/sign-aax.sh" pkg/
+          (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-AAX-ProTools-Audient-ASP8024-HE-Mac.zip" .)
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -96,32 +110,8 @@ jobs:
           name: plugins-${{ matrix.name }}
           path: DeskTwin-*.zip
 
-  # Pro Tools edition preset to the Audient ASP8024-HE: one universal AAX (Apple Silicon + Intel).
-  # Needs PACE signing for regular Pro Tools (see AAX-README.txt).
-  aax-audient:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Configure (universal)
-        run: cmake -S plugin -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DDT_DESK_NAME="Audient ASP8024-HE" -DDT_DESK_CH=48
-      - name: Build AAX
-        run: cmake --build build --config Release --target DeskTwinLink_AAX
-      - name: Check both Mac architectures and package
-        run: |
-          v=$(cat VERSION)
-          cd build/DeskTwinLink_artefacts/Release/AAX
-          lipo "DeskTwin.aaxplugin/Contents/MacOS/DeskTwin" -verify_arch arm64 x86_64
-          codesign --force --deep -s - "DeskTwin.aaxplugin"
-          mkdir pkg && cp -R "DeskTwin.aaxplugin" pkg/
-          cp "$GITHUB_WORKSPACE/plugin/AAX-README.txt" "$GITHUB_WORKSPACE/plugin/sign-aax.sh" pkg/
-          (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-AAX-ProTools-Audient-ASP8024-HE-Mac.zip" .)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: aax-audient
-          path: DeskTwin-AAX-*.zip
-
   release:
-    needs: [plugins, aax-audient]
+    needs: [plugins]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
