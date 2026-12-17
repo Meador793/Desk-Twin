@@ -1,4 +1,4 @@
-name: Build desktop apps
+name: Build DeskTwin plug-ins
 
 on:
   push:
