@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Analog console companion</title>
+<title>DeskTwin</title>
 <meta name="claude:search" content="A dark mixing-console dashboard for analog desks used with Pro Tools, with presets for major consoles from SSL, Neve, API, Audient, Trident, Harrison, Soundcraft, Allen & Heath, Mackie, Yamaha and Behringer, or any custom channel count. Channel strips start blank and are labelled automatically from Pro Tools track names read over Mackie Control MIDI or a Session Info text export, with live input meters from the audio interface. A diagnostics tab checks signal flow on chosen channels for missing signal, low level, clipping, hum, DC offset and routing mistakes, with an activity log of every change. Similar to a console recall sheet or a DAW mixer window.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
@@ -274,7 +274,7 @@ function drawLog(){
 /* main views */
 function draw(){
   const g=$('grid'),only=$('inUse').checked;
-  $('deskName').textContent=`${S.desk.name} · ${S.ch.length} ch`;$('tabCh').textContent=`Channels 1–${S.ch.length}`;document.title=`${S.desk.name} · console companion`;
+  $('deskName').textContent=`${S.desk.name} · ${S.ch.length} ch`;$('tabCh').textContent=`Channels 1–${S.ch.length}`;document.title=`DeskTwin · ${S.desk.name}`;
   $('inUseWrap').hidden=view!=='ch';
   if(view==='ch'){
     const list=S.ch.filter(c=>!only||c.on);

@@ -13,7 +13,7 @@ app.whenReady().then(async () => {
     width: 1440,
     height: 960,
     backgroundColor: '#16171a',
-    title: 'ASP8024-HE Console',
+    title: 'DeskTwin',
     webPreferences: { contextIsolation: true, sandbox: true }
   });
   win.webContents.setWindowOpenHandler(({ url }) => {

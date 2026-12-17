@@ -51,5 +51,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=$(node -p "require('./package.json').version")
-          gh release view "v$v" >/dev/null 2>&1 || gh release create "v$v" --title "ASP8024-HE Console v$v" --notes-file RELEASE_NOTES.md
+          gh release view "v$v" >/dev/null 2>&1 || gh release create "v$v" --title "DeskTwin v$v" --notes-file RELEASE_NOTES.md
           gh release upload "v$v" out/* --clobber

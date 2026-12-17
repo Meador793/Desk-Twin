@@ -1,4 +1,4 @@
-# ASP8024-HE Console
+# DeskTwin
 
 A desktop companion for analog consoles used with **Pro Tools**. Pick your desk (SSL, AMS Neve, API, Audient, Rupert Neve Designs, Harrison, Trident, Toft, Soundcraft, Allen & Heath, Mackie, Yamaha, Behringer: 37 models over 12 channels) or enter any channel, bus and aux count.
 
@@ -12,7 +12,7 @@ Analog desks can't be remote-controlled, so the app can't move the desk. It keep
 
 ## Download
 
-Get the latest build from [Releases](../../releases/latest): Mac Apple Silicon, Mac Intel and Windows.
+Buy and download at the DeskTwin website. Builds for Mac Apple Silicon, Mac Intel and Windows are attached to this private repo's releases and served to paying customers only.
 
 ## Reading Pro Tools tracks
 
