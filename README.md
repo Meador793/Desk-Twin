@@ -20,12 +20,12 @@ Buy and download at the DeskTwin website. Builds for Mac Apple Silicon, Mac Inte
 
 AAX builds but Pro Tools only loads it once it's signed with PACE's tools (free through Avid's developer program), so release zips carry VST3/AU only for now. VST2 isn't offered: Steinberg no longer licenses its SDK.
 
-## Reading Pro Tools tracks
+## Reading DAW tracks (any DAW, kept in sync mid-session)
 
 **Live (Mackie Control):**
-1. Mac: Audio MIDI Setup → MIDI Studio → IAC Driver → tick *Device is online*, add ports **PT to Page** and **Page to PT**. (Windows: use loopMIDI to create the same two ports.)
-2. Pro Tools: Setup → Peripherals → MIDI Controllers → Type **MackieControl**, Receive From *Page to PT*, Send To *PT to Page*.
-3. In the app: **Read Pro Tools tracks** → Allow MIDI → Read tracks.
+1. Mac: Audio MIDI Setup → MIDI Studio → IAC Driver → tick *Device is online*, add ports **To DeskTwin** and **From DeskTwin**. (Windows: loopMIDI, same two names.)
+2. Add a Mackie Control surface in your DAW (the app's **Read DAW tracks** dialog shows the exact menu path for Pro Tools, Logic, Live, Cubase/Nuendo, Studio One, FL Studio, REAPER, Bitwig and Digital Performer).
+3. In the app: **Read DAW tracks** → pick your DAW → Allow MIDI → Read tracks. With *Keep in sync* on, the app re-reads every 10 s: new tracks take the next free channel, removed tracks free theirs.
 
 Mackie Control only carries 6-character names. For full names, use **File → Export → Session Info as Text** (with Track EDLs) and load the file in the same dialog.
 

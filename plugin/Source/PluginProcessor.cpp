@@ -54,10 +54,10 @@ void DeskTwinLink::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuf
 void DeskTwinLink::updateTrackProperties (const TrackProperties& p)
 {
     {
+        // Some hosts (e.g. Ableton Live) send partial updates, so only replace what was sent.
         const juce::ScopedLock sl (nameLock);
-        trackName = p.name.value_or (juce::String());
-        hasColour = p.colourARGB.has_value();
-        trackColour = p.colourARGB.value_or (0);
+        if (p.name.has_value() && p.name->isNotEmpty()) trackName = *p.name;
+        if (p.colourARGB.has_value()) { hasColour = true; trackColour = *p.colourARGB; }
     }
     if (auto* e = getActiveEditor()) e->repaint();
 }
@@ -65,8 +65,12 @@ void DeskTwinLink::updateTrackProperties (const TrackProperties& p)
 juce::String DeskTwinLink::getTrackName() const
 {
     const juce::ScopedLock sl (nameLock);
-    return trackName;
+    return trackName.isNotEmpty() ? trackName : manualName;
 }
+
+bool DeskTwinLink::hostSendsName() const { const juce::ScopedLock sl (nameLock); return trackName.isNotEmpty(); }
+juce::String DeskTwinLink::getManualName() const { const juce::ScopedLock sl (nameLock); return manualName; }
+void DeskTwinLink::setManualName (const juce::String& n) { const juce::ScopedLock sl (nameLock); manualName = n.substring (0, 40); }
 
 juce::String DeskTwinLink::makeMessage (const juce::String& id, const juce::String& name, juce::uint32 argb,
                                         bool hasCol, int ch, float peakDb, float rmsDb, bool bye)
@@ -91,7 +95,7 @@ void DeskTwinLink::send (bool bye)
     lastPeakDb = pDb;
 
     juce::String name; juce::uint32 col; bool hc;
-    { const juce::ScopedLock sl (nameLock); name = trackName; col = trackColour; hc = hasColour; }
+    { const juce::ScopedLock sl (nameLock); name = trackName.isNotEmpty() ? trackName : manualName; col = trackColour; hc = hasColour; }
 
     const auto msg = makeMessage (id, name, col, hc, deskChannel->get(), pDb, rDb, bye);
     socket.write ("127.0.0.1", port, msg.toRawUTF8(), (int) msg.getNumBytesAsUTF8());
@@ -169,12 +173,22 @@ std::vector<DeskTwinLink::Strip> DeskTwinLink::getMixer() const
 
 void DeskTwinLink::getStateInformation (juce::MemoryBlock& dest)
 {
-    juce::MemoryOutputStream (dest, false).writeInt (deskChannel->get());
+    juce::ValueTree t ("DeskTwinLink");
+    t.setProperty ("ch", deskChannel->get(), nullptr);
+    t.setProperty ("name", getManualName(), nullptr);
+    copyXmlToBinary (*t.createXml(), dest);
 }
 
 void DeskTwinLink::setStateInformation (const void* data, int size)
 {
-    if (size >= 4) *deskChannel = juce::jlimit (0, 128, (int) juce::MemoryInputStream (data, (size_t) size, false).readInt());
+    if (auto xml = getXmlFromBinary (data, size))
+    {
+        const auto t = juce::ValueTree::fromXml (*xml);
+        *deskChannel = juce::jlimit (0, 128, (int) t.getProperty ("ch", 0));
+        setManualName (t.getProperty ("name", "").toString());
+    }
+    else if (size >= 4) // sessions saved by version 1.0.0
+        *deskChannel = juce::jlimit (0, 128, (int) juce::MemoryInputStream (data, (size_t) size, false).readInt());
 }
 
 juce::AudioProcessorEditor* DeskTwinLink::createEditor() { return new DeskTwinLinkEditor (*this); }

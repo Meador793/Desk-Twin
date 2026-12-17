@@ -51,6 +51,7 @@ private:
     MixerStrips strips;
     juce::Slider channel { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
     juce::SliderParameterAttachment attach;
+    juce::TextEditor manualName;
     bool mixerPage = true;
     float shown = -120.0f, hold = -120.0f;
     juce::uint32 holdAt = 0, clipAt = 0;

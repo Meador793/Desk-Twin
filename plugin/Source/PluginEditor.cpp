@@ -184,6 +184,16 @@ DeskTwinLinkEditor::DeskTwinLinkEditor (DeskTwinLink& p)
     channel.setTooltip ("Desk channel this track comes from. Auto lets DeskTwin choose.");
     addChildComponent (channel);
 
+    // For hosts that don't pass track names to plug-ins (e.g. Studio One).
+    manualName.setTextToShowWhenEmpty ("Type the track name here", dim);
+    manualName.setText (p.getManualName(), false);
+    manualName.setFont (juce::FontOptions (15.0f));
+    manualName.setColour (juce::TextEditor::backgroundColourId, lcd);
+    manualName.setColour (juce::TextEditor::textColourId, lcdText);
+    manualName.setColour (juce::TextEditor::outlineColourId, lcdText.withAlpha (0.3f));
+    manualName.onTextChange = [this] { proc.setManualName (manualName.getText()); };
+    addChildComponent (manualName);
+
     setSize (W, H);
     showMixer (true);
     startTimerHz (30);
@@ -202,6 +212,7 @@ void DeskTwinLinkEditor::showMixer (bool m)
     trackTab.setToggleState (! m, juce::dontSendNotification);
     view.setVisible (m);
     channel.setVisible (! m);
+    manualName.setVisible (! m && ! proc.hostSendsName());
     repaint();
 }
 
@@ -214,6 +225,7 @@ void DeskTwinLinkEditor::timerCallback()
     if (pk > -0.5f) clipAt = now;
     hue = std::fmod (hue + 0.002f, 1.0f);
     if (mixerPage) strips.setData (proc.getMixer());
+    else manualName.setVisible (! proc.hostSendsName());
     repaint();
 }
 
@@ -291,8 +303,9 @@ void DeskTwinLinkEditor::paint (juce::Graphics& g)
         const auto desk = proc.getDeskName();
         const auto n = strips.data().size();
         g.setColour (dim); g.setFont (juce::FontOptions (13.0f));
-        g.drawText ((desk.isNotEmpty() ? desk : juce::String ("This session")) + "  ·  " + juce::String ((int) n) + " channel" + (n == 1 ? "" : "s")
-                        + (proc.mixerFromApp() ? "" : "  ·  open the DeskTwin app for the whole console"),
+        g.drawText ((desk.isNotEmpty() ? desk : juce::String ("This session")) + "  ·  " + juce::String ((int) n) + " track" + (n == 1 ? "" : "s")
+                        + (proc.mixerFromApp() ? "  ·  synced with your DAW: new tracks appear here automatically"
+                                               : "  ·  tracks with DeskTwin Link appear automatically; open the DeskTwin app for every track"),
                     inner.removeFromTop (22.0f).withTrimmedTop (4.0f), juce::Justification::centredLeft);
     }
     else paintTrackPage (g, inner.withTrimmedTop (8.0f));
@@ -311,6 +324,9 @@ void DeskTwinLinkEditor::paintTrackPage (juce::Graphics& g, juce::Rectangle<floa
     g.setColour (dim); g.setFont (juce::FontOptions (12.0f));
     g.drawText ("DESK CHANNEL", juce::Rectangle<float> (page.getX(), page.getY() + 14.0f, 170.0f, 16.0f), juce::Justification::centred);
     g.drawText ("Set the desk channel this track records from, or leave it on Auto.", juce::Rectangle<float> (page.getX() + 200.0f, page.getY() + 60.0f, 360.0f, 40.0f), juce::Justification::topLeft);
+    if (! proc.hostSendsName())
+        g.drawFittedText ("Your DAW doesn't pass track names to plug-ins (Studio One is one that doesn't). Type the name below, or use Read DAW tracks in the DeskTwin app.",
+                          juce::Rectangle<int> ((int) page.getX() + 200, (int) page.getY() + 110, 420, 40), juce::Justification::topLeft, 3);
 
     const bool clipping = juce::Time::getMillisecondCounter() - clipAt < 1500;
     auto meter = juce::Rectangle<float> (getWidth() - cheek - 4.0f - 22.0f - 44.0f, faceArea().getY() + 70.0f, 28.0f, faceArea().getHeight() - 104.0f);
@@ -332,4 +348,5 @@ void DeskTwinLinkEditor::resized()
     view.setBounds (face.reduced (18, 0).withTrimmedTop (14 + 30 + 26).withTrimmedBottom (16));
     strips.setSize (juce::jmax (view.getWidth(), strips.getWidth()), view.getHeight() - 10);
     channel.setBounds (face.getX() + 22, face.getY() + 14 + 30 + 8 + 40 + 34, 170, 170);
+    manualName.setBounds (face.getX() + 22 + 200, face.getY() + 14 + 30 + 8 + 160, 360, 30);
 }

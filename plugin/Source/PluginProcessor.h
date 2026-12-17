@@ -42,7 +42,10 @@ public:
     juce::String getDeskName() const;
     bool mixerFromApp() const;
     static std::vector<Strip> parseMixerReply (const juce::String& json, const juce::String& myId, juce::String* deskName = nullptr);
-    juce::String getTrackName() const;
+    juce::String getTrackName() const;          // host's name, or the typed one if the host sends none
+    bool hostSendsName() const;
+    juce::String getManualName() const;
+    void setManualName (const juce::String&);
     float getLastPeakDb() const { return lastPeakDb.load(); }
     bool appSeen() const { return juce::Time::getMillisecondCounter() - lastAck.load() < 2000; }
 
@@ -58,7 +61,7 @@ private:
     const juce::String id = juce::Uuid().toString();
     juce::DatagramSocket socket { false };
     mutable juce::CriticalSection nameLock;
-    juce::String trackName;
+    juce::String trackName, manualName;
     juce::uint32 trackColour = 0;
     bool hasColour = false;
 

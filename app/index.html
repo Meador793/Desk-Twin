@@ -36,12 +36,12 @@ select{background:var(--strip);border:1px solid var(--line);border-radius:6px;mi
 <header>
   <h1>Studio A <small id="deskName"></small></h1>
   <span class="pill" id="ifPill"><span class="dot"></span><span id="ifText">Interface not connected</span></span>
-  <span class="pill" id="ptPill"><span class="dot"></span><span id="ptText">Pro Tools tracks not read</span></span>
+  <span class="pill" id="ptPill"><span class="dot"></span><span id="ptText">DAW tracks not read</span></span>
   <div class="io">
     <select id="dev" aria-label="Audio interface"><option value="">Default input</option></select>
     <button id="connect">Connect interface</button>
     <button id="dkBtn">Console</button>
-    <button id="ptBtn">Read Pro Tools tracks</button>
+    <button id="ptBtn">Read DAW tracks</button>
     <span id="clock"></span>
   </div>
   <p id="ioNote"></p>
@@ -85,7 +85,7 @@ main{padding:14px 16px 40px}
 <main>
   <div class="tabs" role="toolbar">
     <button data-v="ch" aria-pressed="true" id="tabCh">Channels</button>
-    <button data-v="bus" aria-pressed="false">Buses → Pro Tools</button>
+    <button data-v="bus" aria-pressed="false">Buses → DAW</button>
     <button data-v="diag" aria-pressed="false">Diagnostics</button>
     <span class="sp"></span>
     <label id="inUseWrap"><input type="checkbox" id="inUse"> Only channels in use</label>
@@ -194,25 +194,28 @@ textarea{min-height:160px;font:13px/1.4 ui-monospace,monospace}
 </form></dialog>
 
 <dialog id="pt"><form method="dialog">
-  <div class="dh"><h2>Read Pro Tools tracks</h2><button value="x" aria-label="Close">✕</button></div>
+  <div class="dh"><h2>Read DAW tracks</h2><button value="x" aria-label="Close">✕</button></div>
   <div class="db2">
-    <fieldset style="display:block"><legend>Live from Pro Tools (Mackie Control over MIDI)</legend>
+    <label>Your DAW <select id="daw"></select></label>
+    <div id="dawInfo" style="font-size:14px;display:grid;gap:6px"></div>
+    <fieldset style="display:block"><legend>Live track names (Mackie Control over MIDI)</legend>
       <ol class="steps">
-        <li>Mac: open Audio MIDI Setup → MIDI Studio → IAC Driver, tick “Device is online”, and add two ports named <b>PT to Page</b> and <b>Page to PT</b>.</li>
-        <li>Pro Tools: Setup → Peripherals → MIDI Controllers. Add Type <b>MackieControl</b>, Receive From <b>Page to PT</b>, Send To <b>PT to Page</b>, 8 channels.</li>
-        <li>In the desktop app (or Chrome), pick the two ports below and press Read tracks.</li>
+        <li id="portStep"></li>
+        <li id="mcuStep"></li>
+        <li>Pick the two ports below and press Read tracks.</li>
       </ol>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:10px">
-        <label>From Pro Tools <select id="mIn"><option value="">—</option></select></label>
-        <label>To Pro Tools <select id="mOut"><option value="">—</option></select></label>
+        <label>From your DAW <select id="mIn"><option value="">—</option></select></label>
+        <label>To your DAW <select id="mOut"><option value="">—</option></select></label>
         <label>Names on display row <select id="mRow"><option value="0">Top row</option><option value="1">Bottom row</option></select></label>
       </div>
+      <label class="ck" style="margin-top:10px"><input type="checkbox" id="mSync" checked> Keep in sync during the session: tracks you add or remove show up here within about 10 seconds</label>
       <div class="df" style="padding:10px 0 0;border:0"><button type="button" id="mInit">Allow MIDI</button><button type="button" class="pri" id="mRead">Read tracks</button></div>
     </fieldset>
-    <fieldset style="display:block"><legend>Or from a Pro Tools export (full names)</legend>
-      <p style="margin:0 0 8px;font-size:14px;color:var(--dim)">In Pro Tools: File → Export → Session Info as Text, with “Include Track EDLs” ticked. Load that file here, or paste track names one per line.</p>
-      <label>Session Info text file <input type="file" id="ptFile" accept=".txt,text/plain"></label>
-      <label style="margin-top:8px">Or paste track names <textarea id="ptPaste" style="min-height:90px" placeholder="Kick In&#10;Kick Out&#10;Snare Top"></textarea></label>
+    <fieldset style="display:block"><legend>Or from a list (full names)</legend>
+      <p style="margin:0 0 8px;font-size:14px;color:var(--dim)" id="exportHint"></p>
+      <label>Track list file <input type="file" id="ptFile" accept=".txt,text/plain"></label>
+      <label style="margin-top:8px">Or paste track names, one per line <textarea id="ptPaste" style="min-height:90px" placeholder="Kick In&#10;Kick Out&#10;Snare Top"></textarea></label>
     </fieldset>
     <p class="msg" id="ptMsg"></p>
     <div id="ptList"></div>
@@ -272,7 +275,8 @@ try{S=JSON.parse(localStorage.getItem(K))}catch{}
 if(!S?.ch?.length)S=blank();
 S={...blank(),...S};
 if(!S.desk?.ch)S=resize(S,{...DEFAULT_DESK,ch:S.ch.length,bus:S.bus.length,aux:S.ch[0]?.aux?.length??12});
-const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch{}};
+let selfTest=false; // never write test data over the user's saved desk
+const save=()=>{if(selfTest)return;try{localStorage.setItem(K,JSON.stringify(S))}catch{}};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const fdb=v=>v<=-60?'−∞':(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+' dB';
@@ -285,10 +289,10 @@ const parseRange=(t,max=S.ch.length)=>{const s=new Set();for(const p of t.split(
 const parseTracks=t=>{const tn=[...t.matchAll(/^TRACK NAME:\s*(.+?)\s*$/gm)].map(m=>m[1]);return tn.length?tn:t.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);};
 
 /* activity log */
-const KC={You:'var(--acc)',Interface:'var(--ok)','Pro Tools':'#7fb4e8',Plugin:'#7ff7e0',Diagnostics:'#c79bf0'};
+const KC={You:'var(--acc)',Interface:'var(--ok)',DAW:'#7fb4e8','Pro Tools':'#7fb4e8',Plugin:'#7ff7e0',Diagnostics:'#c79bf0'};
 function log(who,what){S.log.unshift({t:Date.now(),who,what});S.log.length=Math.min(S.log.length,200);save();drawLog();}
 function drawLog(){
-  $('log').innerHTML=S.log.length?S.log.map(e=>`<div class="lg" style="--k:${KC[e.who]||'var(--dim)'}"><div class="h"><b>${esc(e.who)}</b><span>${new Date(e.t).toLocaleTimeString()}</span></div>${esc(e.what)}</div>`).join(''):'<p style="color:var(--dim);font-size:14px">Changes, Pro Tools reads, interface connects and diagnostic runs show up here.</p>';
+  $('log').innerHTML=S.log.length?S.log.map(e=>`<div class="lg" style="--k:${KC[e.who]||'var(--dim)'}"><div class="h"><b>${esc(e.who)}</b><span>${new Date(e.t).toLocaleTimeString()}</span></div>${esc(e.what)}</div>`).join(''):'<p style="color:var(--dim);font-size:14px">Changes, DAW track reads, plug-ins, interface connects and diagnostic runs show up here.</p>';
 }
 
 /* main views */
@@ -298,7 +302,7 @@ function draw(){
   $('inUseWrap').hidden=view!=='ch';
   if(view==='ch'){
     const list=S.ch.filter(c=>!only||c.on);
-    $('hint').textContent=S.tracks.length?'Names come from Pro Tools unless you type your own. Click a name to edit its recall sheet.':'Channels are blank until you read your Pro Tools tracks. Click any name to edit its recall sheet.';
+    $('hint').textContent=S.tracks.length||plug.size?'Names come from your DAW unless you type your own, and new tracks appear on their own. Click a name to edit its recall sheet.':'Channels are blank until you read your DAW tracks or insert DeskTwin Link. Click any name to edit its recall sheet.';
     g.className='grid';
     g.innerHTML=list.length?list.map(c=>`<div class="st${c.mute?' muted':''}${c.on?'':' idle'}" style="--c:${C[c.color]||C.grey}" data-i="${c.n-1}">
       <span class="num">Ch ${c.n}${c.io?` · In ${c.io}`:''}</span>
@@ -420,26 +424,52 @@ function applyTracks(list,src){
   S.ch.forEach((c,i)=>{c.pt=list[i]||'';c.on=!!c.pt;});
   S.bus.forEach((b,i)=>{b.pt=list[i]||'';});
   S.diag=S.ch.filter(c=>c.on).map(c=>c.n);
+  if(mIn&&mOut&&$('mSync').checked)S.sync={...(S.sync||{}),on:true};
   fillDatalist();setPt();
-  const N=S.ch.length;log('Pro Tools',`Labelled ${Math.min(list.length,N)} channels from ${src}${list.length>N?` (${list.length-N} extra tracks ignored)`:''}`);
+  const N=S.ch.length;log('DAW',`Labelled ${Math.min(list.length,N)} channels from ${src}${list.length>N?` (${list.length-N} extra tracks ignored)`:''}`);
   draw();
 }
-const setPt=()=>{$('ptPill').classList.toggle('on',S.tracks.length>0);$('ptText').textContent=S.tracks.length?`Pro Tools · ${S.tracks.length} tracks`:'Pro Tools tracks not read';};
-$('ptBtn').onclick=()=>{$('ptMsg').textContent='';found=[];showFound('');$('pt').showModal();};
+const setPt=()=>{$('ptPill').classList.toggle('on',S.tracks.length>0);$('ptText').textContent=S.tracks.length?`DAW · ${S.tracks.length} tracks${S.sync?.on?' · syncing':''}`:'DAW tracks not read';};
+$('ptBtn').onclick=()=>{$('ptMsg').textContent='';found=[];showFound('');$('daw').value=S.sync?.daw||'protools';$('mSync').checked=S.sync?.on!==false;dawInfo();$('pt').showModal();};
 $('ptFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;found=parseTracks(await f.text());$('ptMsg').textContent=found.length?'':'No track names found in that file.';showFound(f.name);};
 $('ptUsePaste').onclick=()=>{found=parseTracks($('ptPaste').value);$('ptMsg').textContent=found.length?'':'Paste at least one track name.';showFound('pasted list');};
 $('ptApply').onclick=()=>{applyTracks(found,$('ptApply').dataset.src||'Pro Tools');$('pt').close();};
 
-/* Mackie Control emulation over Web MIDI */
-let midi,mIn,mOut;const lcd=Array(112).fill(' ');
+/* DAWs: plug-in format, whether the DAW passes track names to plug-ins, and Mackie Control setup */
+const DAWS=[
+ ['protools','Pro Tools','AAX (.aaxplugin). Pro Tools loads only AAX; DeskTwin Link for Pro Tools ships once Avid’s signing is complete, so use Mackie Control below for now.',true,'Setup → Peripherals → MIDI Controllers: Type <b>MackieControl</b>, Receive From <b>From DeskTwin</b>, Send To <b>To DeskTwin</b>, 8 channels.','File → Export → Session Info as Text (tick “Include Track EDLs”), then load that file here for full names.'],
+ ['logic','Logic Pro / GarageBand','Audio Unit (.component). Logic and GarageBand load only AU, not VST3.',true,'Logic Pro → Control Surfaces → Setup → New → Install → <b>Mackie Control</b>; set Output Port to <b>From DeskTwin</b> and Input Port to <b>To DeskTwin</b>. (GarageBand has no control-surface support: use the plug-in.)',''],
+ ['live','Ableton Live','VST3 (Windows or Mac) or AU (Mac).',true,'Settings → Link, Tempo &amp; MIDI → Control Surface: <b>MackieControl</b>, Input <b>To DeskTwin</b>, Output <b>From DeskTwin</b>. Live sometimes sends a track’s name only after it changes; rename once if a plug-in shows no name.',''],
+ ['cubase','Cubase / Nuendo','VST3 (.vst3). Cubase 14 and later turn VST2 off by default; DeskTwin Link is VST3 so nothing to change.',true,'Studio → Studio Setup → + → <b>Mackie Control</b>; MIDI Input <b>To DeskTwin</b>, MIDI Output <b>From DeskTwin</b>.',''],
+ ['studioone','Studio One','VST3 or AU (Mac). Studio One does not pass track names to plug-ins: type each name in the plug-in’s This Track page, or use Mackie Control below.',false,'Studio One → Options → External Devices → Add → Mackie → <b>Control</b>; Receive From <b>To DeskTwin</b>, Send To <b>From DeskTwin</b>.',''],
+ ['fl','FL Studio','VST3 (Windows or Mac) or AU (Mac).',true,'Options → MIDI settings: enable input <b>To DeskTwin</b> with Controller type <b>Mackie Control Universal</b>, and give output <b>From DeskTwin</b> the same port number.',''],
+ ['reaper','REAPER','VST3, or AU on Mac.',true,'Preferences → Control/OSC/web → Add → <b>Mackie Control Universal</b>; MIDI input <b>To DeskTwin</b>, output <b>From DeskTwin</b>.','REAPER can also list tracks: copy track names into the box below.'],
+ ['bitwig','Bitwig Studio','VST3 (Bitwig has no AU support).',true,'Settings → Controllers → Add Controller → Mackie → <b>Mackie Control</b> (if your version lists it); input <b>To DeskTwin</b>, output <b>From DeskTwin</b>. Otherwise use the plug-in.',''],
+ ['dp','Digital Performer','AU (Mac) or VST3.',true,'Setup → Control Surface Setup → + → <b>Mackie Control</b>, MIDI ports <b>To DeskTwin</b> / <b>From DeskTwin</b>.',''],
+ ['other','Other DAW','VST3 on Windows and Mac, AU on Mac. AAX only for Pro Tools.',true,'Add a <b>Mackie Control Universal (MCU)</b> control surface in your DAW’s control-surface settings, receiving from <b>To DeskTwin</b> and sending to <b>From DeskTwin</b>.','']
+].map(([id,n,fmt,names,mcu,exp])=>({id,n,fmt,names,mcu,exp}));
+const isMac=/Mac/.test(navigator.platform||navigator.userAgent);
+$('daw').innerHTML=DAWS.map(d=>`<option value="${d.id}">${esc(d.n)}</option>`).join('');
+function dawInfo(){
+  const d=DAWS.find(x=>x.id===$('daw').value)||DAWS[0];
+  $('dawInfo').innerHTML=`<div><b>Plug-in to use:</b> ${d.fmt}</div><div><b>Track names from DeskTwin Link:</b> ${d.names?'yes, automatic: insert the plug-in on each track and you’re done.':'<span style="color:var(--warn)">no</span>: this DAW doesn’t share them with plug-ins.'}</div>`;
+  $('portStep').innerHTML=isMac?'Mac: open Audio MIDI Setup → Window → Show MIDI Studio → IAC Driver, tick “Device is online”, and add two ports named <b>To DeskTwin</b> and <b>From DeskTwin</b>.':'Windows: install the free loopMIDI and create two ports named <b>To DeskTwin</b> and <b>From DeskTwin</b>.';
+  $('mcuStep').innerHTML=d.mcu;
+  $('exportHint').innerHTML=d.exp||'Paste your track names in order, or load a text file with one name per line.';
+  S.sync={...(S.sync||{}),daw:d.id};save();
+}
+$('daw').onchange=dawInfo;
+
+/* Mackie Control emulation over Web MIDI, with live sync */
+let midi,mIn,mOut,reading=false;const lcd=Array(112).fill(' ');
 const MCU=[0xF0,0,0,0x66,0x14];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function midiInit(){
-  if(!navigator.requestMIDIAccess){$('ptMsg').textContent='This browser has no Web MIDI. Use the desktop app or Chrome on the studio computer, or load a Session Info export below.';return false;}
-  try{midi=await navigator.requestMIDIAccess({sysex:true});}catch{$('ptMsg').textContent='MIDI access was refused here. Use the desktop app, or open the downloaded file in Chrome and allow MIDI, or load a Session Info export below.';return false;}
-  const opt=(m,want)=>'<option value="">—</option>'+[...m.values()].map(p=>`<option value="${esc(p.id)}"${p.name.toLowerCase().includes(want)?' selected':''}>${esc(p.name)}</option>`).join('');
-  $('mIn').innerHTML=opt(midi.inputs,'pt to page');$('mOut').innerHTML=opt(midi.outputs,'page to pt');
-  $('ptMsg').textContent=midi.inputs.size?'MIDI ready. Check the two ports, then Read tracks.':'No MIDI ports found. Set up the IAC ports in step 1.';
+async function midiInit(quiet){
+  if(!navigator.requestMIDIAccess){if(!quiet)$('ptMsg').textContent='No Web MIDI here. Use the DeskTwin desktop app, or paste track names below.';return false;}
+  try{midi=await navigator.requestMIDIAccess({sysex:true});}catch{if(!quiet)$('ptMsg').textContent='MIDI access was refused. Use the DeskTwin desktop app, or paste track names below.';return false;}
+  const pick=(m,want,old)=>'<option value="">—</option>'+[...m.values()].map(p=>{const n=p.name.toLowerCase();return `<option value="${esc(p.id)}"${n.includes(want)||n.includes(old)||p.name===S.sync?.[want.startsWith('to')?'inName':'outName']?' selected':''}>${esc(p.name)}</option>`;}).join('');
+  $('mIn').innerHTML=pick(midi.inputs,'to desktwin','pt to page');$('mOut').innerHTML=pick(midi.outputs,'from desktwin','page to pt');
+  if(!quiet)$('ptMsg').textContent=midi.inputs.size?'MIDI ready. Check the two ports, then Read tracks.':'No MIDI ports found. Create the two ports in step 1.';
   return true;
 }
 function onMidi(e){
@@ -453,27 +483,68 @@ function onMidi(e){
 }
 const press=async note=>{mOut.send([0x90,note,0x7F]);await sleep(20);mOut.send([0x90,note,0]);await sleep(60);};
 const strips=row=>Array.from({length:8},(_,s)=>lcd.slice(row*56+s*7,row*56+s*7+6).join('').trim());
-$('mInit').onclick=midiInit;
+async function readBanks(row){
+  reading=true;
+  try{
+    for(let k=0;k<20;k++)await press(0x2E);
+    await sleep(600);
+    const names=[];let prev='';
+    // shortcut: a DAW that pads its last bank can repeat names; we stop on a repeated bank
+    for(let b=0;b<16;b++){
+      const s=strips(row),key=s.join('|');
+      if(!s.some(Boolean)||key===prev)break;
+      names.push(...s);prev=key;
+      await press(0x2F);await sleep(500);
+    }
+    return names.filter(Boolean);
+  }finally{reading=false;}
+}
+function connectPorts(){
+  mIn=midi?.inputs.get($('mIn').value);mOut=midi?.outputs.get($('mOut').value);
+  if(!mIn||!mOut)return false;
+  mIn.onmidimessage=onMidi;
+  S.sync={...(S.sync||{}),inName:mIn.name,outName:mOut.name,row:+$('mRow').value,on:$('mSync').checked};save();
+  return true;
+}
+$('mInit').onclick=()=>midiInit();
 $('mRead').onclick=async()=>{
   if(!midi&&!(await midiInit()))return;
-  mIn=midi.inputs.get($('mIn').value);mOut=midi.outputs.get($('mOut').value);
-  if(!mIn||!mOut){$('ptMsg').textContent='Pick both MIDI ports first.';return;}
-  mIn.onmidimessage=onMidi;
-  const row=+$('mRow').value;
-  $('ptMsg').textContent='Reading tracks from Pro Tools…';
-  for(let k=0;k<20;k++)await press(0x2E);
-  await sleep(600);
-  found=[];let prev='';
-  // shortcut: Pro Tools' last bank may repeat tracks if it pads to 8; we stop on a repeated bank, check the list before applying
-  for(let b=0;b<16;b++){
-    const s=strips(row),key=s.join('|');
-    if(!s.some(Boolean)||key===prev)break;
-    found.push(...s);prev=key;
-    await press(0x2F);await sleep(500);
-  }
-  $('ptMsg').textContent=found.filter(Boolean).length?'Mackie Control shows 6-character names. For full names, use the Session Info export below.':'Nothing came back. Check the Pro Tools peripheral setup and the port choices, or try the other display row.';
-  showFound('Pro Tools (Mackie Control)');
+  if(!connectPorts()){$('ptMsg').textContent='Pick both MIDI ports first.';return;}
+  $('ptMsg').textContent='Reading tracks from your DAW…';
+  found=await readBanks(+$('mRow').value);
+  $('ptMsg').textContent=found.length?'Mackie Control shows up to 6 characters per name. For full names, use the plug-in or a list below.':'Nothing came back. Check the control-surface setup in your DAW and the port choices, or try the other display row.';
+  showFound('your DAW (Mackie Control)');
 };
+$('mSync').onchange=()=>{S.sync={...(S.sync||{}),on:$('mSync').checked};save();setPt();};
+
+// Live sync: keep channels in step with tracks added or removed mid-session.
+const normName=n=>String(n).toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,6);
+function syncTracks(list){
+  const want=list.filter(Boolean),pool=new Map();
+  for(const c of S.ch)if(c.pt){const k=normName(c.pt);(pool.get(k)||pool.set(k,[]).get(k)).push(c);}
+  const added=[];
+  for(const n of want){const arr=pool.get(normName(n));if(arr&&arr.length)arr.shift();else added.push(n);}
+  let changed=false;
+  for(const arr of pool.values())for(const c of arr){
+    if(plugFor(c.n))continue; // a live plug-in is the better source for this channel
+    log('DAW',`“${c.pt}” left the session · Ch ${c.n} freed`);c.pt='';c.on=false;changed=true;
+  }
+  for(const n of added){
+    const c=S.ch.find(c=>!c.pt&&!c.on&&!c.name);
+    if(!c){log('DAW',`New track “${n}” but no free channel; add channels in Console`);continue;}
+    c.pt=n;c.on=true;changed=true;log('DAW',`New track “${n}” → Ch ${c.n}`);
+  }
+  S.tracks=want;fillDatalist();setPt();
+  if(changed){save();if(!document.querySelector('dialog[open]')&&view!=='diag')draw();}
+  return changed;
+}
+setInterval(async()=>{
+  if(!S.sync?.on||reading||!mIn||!mOut||!S.tracks.length)return;
+  const names=await readBanks(S.sync.row||0);
+  if(names.length)syncTracks(names);
+},10000);
+// Reconnect the saved ports when the app opens, so syncing resumes on its own.
+if(S.sync?.on&&S.sync.inName&&navigator.requestMIDIAccess)midiInit(true).then(ok=>{if(ok&&connectPorts())setPt();});
 
 /* diagnostics */
 let res={},running=false;
@@ -744,6 +815,12 @@ console.assert(judge({...blankCh(0,6),pt:'K',mute:true},null).v==='fail','judge 
 console.assert(judge({...blankCh(0,6),pt:'K'},{peak:-12,rms:-30,dc:0,hum:0,humHz:60}).v==='ok','judge ok');
 
 {const t=resize(blank({name:'t',ch:4,bus:2,aux:2}),{name:'t',ch:6,bus:1,aux:3});console.assert(t.ch.length===6&&t.ch[5].n===6&&t.ch[0].aux.length===3&&t.bus.length===1,'resize');}
+{const keep=S;selfTest=true;S=blank({name:'t',ch:6,bus:1,aux:1});S.ch[0].pt='Kick In';S.ch[0].on=true;S.ch[1].pt='Snare';S.ch[1].on=true;S.tracks=['Kick In','Snare'];
+ const _log=log;log=()=>{};const _draw=draw;draw=()=>{};
+ syncTracks(['KickIn','Snare','Bass']);console.assert(S.ch[0].pt==='Kick In'&&S.ch[2].pt==='Bass'&&S.ch[2].on,'sync add');
+ syncTracks(['KickIn','Bass']);console.assert(S.ch[1].pt===''&&!S.ch[1].on&&S.ch[2].pt==='Bass','sync remove');
+ syncTracks(['KickIn','Bass','Vox']);console.assert(S.ch[1].pt==='Vox','sync reuses freed channel');
+ log=_log;draw=_draw;S=keep;selfTest=false;fillDatalist();setPt();}
 const clk=()=>$('clock').textContent=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 setInterval(clk,10000);clk();
 fillDatalist();setPt();draw();drawLog();listDevs();requestAnimationFrame(tick);

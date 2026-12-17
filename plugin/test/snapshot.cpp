@@ -29,6 +29,22 @@ int main (int argc, char** argv)
     if (mix.size() != 2 || ! mix[0].mine || mix[1].mine || ! mix[1].clip || mix[0].name != "Kick In" || desk != "SSL Origin") return fail ("mixer reply");
     if (! DeskTwinLink::parseMixerReply ("ok", "me").empty() || ! DeskTwinLink::parseMixerReply ("{garbage", "me").empty()) return fail ("bad reply");
 
+    {   // Partial host updates (Ableton) must not wipe the name; typed name only used when the host sends none.
+        DeskTwinLink t;
+        t.setManualName ("Typed");
+        if (t.getTrackName() != "Typed" || t.hostSendsName()) return fail ("manual name fallback");
+        juce::AudioProcessor::TrackProperties a; a.name = juce::String ("Kick In"); t.updateTrackProperties (a);
+        juce::AudioProcessor::TrackProperties b; b.colourARGB = 0xff00ff00; t.updateTrackProperties (b);
+        if (t.getTrackName() != "Kick In") return fail ("partial update kept name");
+        *t.deskChannel = 7;
+        juce::MemoryBlock mb; t.getStateInformation (mb);
+        DeskTwinLink u; u.setStateInformation (mb.getData(), (int) mb.getSize());
+        if (u.deskChannel->get() != 7 || u.getManualName() != "Typed") return fail ("state round trip");
+        juce::MemoryBlock old; juce::MemoryOutputStream (old, false).writeInt (5);
+        DeskTwinLink w; w.setStateInformation (old.getData(), (int) old.getSize());
+        if (w.deskChannel->get() != 5) return fail ("v1.0.0 state");
+    }
+
     // A small session: several instances in this process feed the mixer page.
     const std::vector<std::pair<const char*, float>> tracks { { "Kick In", 0.4f }, { "Kick Out", 0.3f }, { "Snare Top", 0.6f }, { "Snare Btm", 0.2f },
                                                               { "Hat", 0.15f }, { "Toms", 0.35f }, { "OH L", 0.5f }, { "OH R", 0.48f },
