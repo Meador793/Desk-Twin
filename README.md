@@ -29,6 +29,10 @@ Mac universal: add `-G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`. A consol
 
 Every push to `main` builds the Mac (universal) and Windows zips plus the Audient AAX edition on GitHub Actions and attaches them to the public release for the version in `VERSION`.
 
+## Website
+
+`website/` is the static DeskTwin site (deploys as-is on Vercel or any static host).
+
 ## Licence
 
 DeskTwin is free software under the **GNU AGPL-3.0** (see `LICENSE`), matching JUCE's open-source licence. It uses JUCE 8 (AGPLv3), the VST3 SDK (MIT) and the AAX SDK (GPLv3 option, bundled with JUCE).
