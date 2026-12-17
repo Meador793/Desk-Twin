@@ -19,6 +19,7 @@
     "productName": "DeskTwin",
     "files": [
       "main.js",
+      "preload.js",
       "app/**"
     ],
     "artifactName": "DeskTwin-${version}-${os}-${arch}.${ext}",

@@ -14,6 +14,12 @@ Analog desks can't be remote-controlled, so the app can't move the desk. It keep
 
 Buy and download at the DeskTwin website. Builds for Mac Apple Silicon, Mac Intel and Windows are attached to this private repo's releases and served to paying customers only.
 
+## DeskTwin Link plugin (VST3, AU; AAX pending signing)
+
+`plugin/` is a JUCE 8 pass-through plugin. Insert it on each track you record from the desk: it reads the DAW's track name and colour plus the track level, and sends them to the DeskTwin app over UDP on `127.0.0.1:47800` (the app replies so the plugin can show LINKED). Build locally with `cmake -S plugin -B build && cmake --build build --target DeskTwinLink_All`; `-DDT_SNAPSHOT=ON` adds a self-test that also renders the plugin window to a PNG.
+
+AAX builds but Pro Tools only loads it once it's signed with PACE's tools (free through Avid's developer program), so release zips carry VST3/AU only for now. VST2 isn't offered: Steinberg no longer licenses its SDK.
+
 ## Reading Pro Tools tracks
 
 **Live (Mackie Control):**

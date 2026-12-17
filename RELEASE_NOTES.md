@@ -6,6 +6,8 @@
 | Mac with Intel | `DeskTwin-…-mac-x64.dmg` |
 | Windows (installer) | `DeskTwin-Setup-…-x64.exe` |
 | Windows (no install) | `DeskTwin-Portable-…-x64.exe` |
+| DeskTwin Link plugin, Mac (VST3 + AU) | `DeskTwin-Link-…-mac.zip` |
+| DeskTwin Link plugin, Windows (VST3) | `DeskTwin-Link-…-win.zip` |
 
 ### First launch on a Mac
 The app isn't signed with an Apple Developer ID, so macOS blocks it the first time. Drag it to Applications, then run this once in Terminal:

@@ -265,7 +265,7 @@ const parseRange=(t,max=S.ch.length)=>{const s=new Set();for(const p of t.split(
 const parseTracks=t=>{const tn=[...t.matchAll(/^TRACK NAME:\s*(.+?)\s*$/gm)].map(m=>m[1]);return tn.length?tn:t.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);};
 
 /* activity log */
-const KC={You:'var(--acc)',Interface:'var(--ok)','Pro Tools':'#7fb4e8',Diagnostics:'#c79bf0'};
+const KC={You:'var(--acc)',Interface:'var(--ok)','Pro Tools':'#7fb4e8',Plugin:'#7ff7e0',Diagnostics:'#c79bf0'};
 function log(who,what){S.log.unshift({t:Date.now(),who,what});S.log.length=Math.min(S.log.length,200);save();drawLog();}
 function drawLog(){
   $('log').innerHTML=S.log.length?S.log.map(e=>`<div class="lg" style="--k:${KC[e.who]||'var(--dim)'}"><div class="h"><b>${esc(e.who)}</b><span>${new Date(e.t).toLocaleTimeString()}</span></div>${esc(e.what)}</div>`).join(''):'<p style="color:var(--dim);font-size:14px">Changes, Pro Tools reads, interface connects and diagnostic runs show up here.</p>';
@@ -501,7 +501,7 @@ function judge(c,m){
     if(m.peak>=-60&&!iss.length)nodes[FLOW[0]]=nodes.Preamp=nodes.EQ=nodes.Fader=nodes.Bus=nodes['Interface in']='ok';
     if(m.peak>=-60)['Source','Preamp','EQ','Fader','Bus','Interface in'].forEach(n=>nodes[n]??='ok');
     if(m.peak>=-60&&c.pt)iss.push(['Pro Tools side','Signal reaches the interface. If Pro Tools shows nothing, check the track input is In '+c.io+', the track is record-armed or input-monitoring, and the I/O Setup input paths.']);
-  }else if(c.io&&!(chans&&c.io>chans))iss.push(['Signal not checked','Connect the interface to test level, clipping, hum and DC offset.']);
+  }else if(c.io&&!(chans&&c.io>chans))iss.push(['Signal not checked','Connect the interface, or insert DeskTwin Link on this track, to test level and clipping.']);
   if(c.pt&&!nodes['Pro Tools'])nodes['Pro Tools']='ok';
   const real=iss.filter(x=>x[0]!=='Pro Tools side'&&x[0]!=='Signal not checked');
   return{v:Object.values(nodes).includes('fail')?'fail':real.length?'warn':'ok',issues:iss,nodes,peak:m?.peak};
@@ -512,12 +512,13 @@ async function runDiag(){
   if(!list.length)return;
   running=true;drawDiag();
   const acc={};
-  if(an.length){
-    const t0=performance.now(),fd=new Float32Array(an[0].frequencyBinCount);
+  if(an.length||plug.size){
+    const t0=performance.now(),fd=new Float32Array(an[0]?.frequencyBinCount||1);
     while(performance.now()-t0<3000){
       for(const c of list){
-        const a=an[c.io-1];if(!a)continue;
+        const a=an[c.io-1],pl=!a&&plugFor(c.n);if(!a&&!pl)continue;
         const m=acc[c.n]??={peak:0,sum:0,sq:0,n:0,f50:0,f60:0,tot:0};
+        if(pl){m.peak=Math.max(m.peak,10**(pl.peak/20));m.sq+=10**(pl.rms/10);m.n++;continue;}
         a.getFloatTimeDomainData(buf);
         for(let k=0;k<buf.length;k++){const v=buf[k],x=Math.abs(v);if(x>m.peak)m.peak=x;m.sum+=v;m.sq+=v*v;}
         m.n+=buf.length;
@@ -536,7 +537,7 @@ async function runDiag(){
   }
   running=false;
   const f=list.filter(c=>res[c.n].v==='fail').length,w=list.filter(c=>res[c.n].v==='warn').length;
-  log('Diagnostics',`Checked ${list.length} channel${list.length>1?'s':''}${an.length?'':' (recall only, interface not connected)'}: ${f} problem${f===1?'':'s'}, ${w} warning${w===1?'':'s'}`);
+  log('Diagnostics',`Checked ${list.length} channel${list.length>1?'s':''}${an.length||plug.size?'':' (recall only, no interface or plugins connected)'}: ${f} problem${f===1?'':'s'}, ${w} warning${w===1?'':'s'}`);
   if(view==='diag')drawDiag();
 }
 
@@ -583,7 +584,7 @@ $('rcReset').onclick=()=>{const l=S.log;S=blank(S.desk);S.log=l;res={};fillDatal
 let ctx,an=[],chans=0,meters=[];
 const buf=new Float32Array(4096);
 function bindMeters(){
-  meters=[...document.querySelectorAll('[data-m]')].map(m=>({bar:m.querySelector('i'),pk:m.querySelector('b'),io:+m.dataset.m,txt:m.closest('.st').querySelector(`[data-p="${m.dataset.m}"]`),hold:-99,ht:0,clip:0}));
+  meters=[...document.querySelectorAll('[data-m]')].map(m=>({ch:view==='ch'?+m.closest('.st').dataset.i+1:0,bar:m.querySelector('i'),pk:m.querySelector('b'),io:+m.dataset.m,txt:m.closest('.st').querySelector(`[data-p="${m.dataset.m}"]`),hold:-99,ht:0,clip:0}));
 }
 async function listDevs(){
   try{
@@ -622,11 +623,12 @@ navigator.mediaDevices?.addEventListener?.('devicechange',listDevs);
 function tick(){
   const now=performance.now();
   for(const x of meters){
-    const a=an[x.io-1];
-    if(!a){x.bar.style.height='0';continue;}
-    a.getFloatTimeDomainData(buf);
-    let p=0;for(let k=0;k<buf.length;k++){const v=Math.abs(buf[k]);if(v>p)p=v;}
-    const db=p>0?20*Math.log10(p):-99,h=Math.max(0,Math.min(100,(db+60)/60*100));
+    const a=an[x.io-1],pl=x.ch&&plugFor(x.ch);
+    let db;
+    if(a){a.getFloatTimeDomainData(buf);let p=0;for(let k=0;k<buf.length;k++){const v=Math.abs(buf[k]);if(v>p)p=v;}db=p>0?20*Math.log10(p):-99;}
+    else if(pl)db=pl.peak;
+    else{x.bar.style.height='0';continue;}
+    const h=Math.max(0,Math.min(100,(db+60)/60*100));
     x.bar.style.height=h+'%';
     if(db>x.hold||now-x.ht>1500){x.hold=db;x.ht=now;x.pk.style.opacity=db>-60?1:0;x.pk.style.bottom=h+'%';}
     if(db>-0.5)x.clip=now;
@@ -634,6 +636,34 @@ function tick(){
   }
   requestAnimationFrame(tick);
 }
+
+/* DeskTwin Link plugins (desktop app only): track name + level per DAW track */
+const plug=new Map();
+const plugFor=n=>{for(const x of plug.values())if(x.ch===n&&performance.now()-x.t<1000)return x;return null;};
+function plugChannel(d){
+  if(d.ch>0&&d.ch<=S.ch.length)return d.ch;
+  const prev=plug.get(d.id);if(prev&&!prev.fixed&&prev.ch)return prev.ch;
+  const taken=new Set([...plug.values()].filter(x=>x.id!==d.id).map(x=>x.ch));
+  for(let n=1;n<=S.ch.length;n++)if(!taken.has(n))return n;
+  return 0;
+}
+let plugDirty=false;
+window.desktwin?.onPlugin(d=>{
+  const prev=plug.get(d.id);
+  if(d.bye){if(prev){plug.delete(d.id);log('Plugin',`DeskTwin Link removed from “${prev.name||'unnamed track'}”`);}return;}
+  const ch=plugChannel(d),name=String(d.name||'').slice(0,40);
+  plug.set(d.id,{id:d.id,ch,fixed:d.ch>0,name,peak:Number.isFinite(+d.peak)?+d.peak:-120,rms:Number.isFinite(+d.rms)?+d.rms:-120,t:performance.now()});
+  if(!prev||prev.ch!==ch)log('Plugin',`DeskTwin Link on “${name||'unnamed track'}” → Ch ${ch||'none free'}`);
+  const c=ch&&S.ch[ch-1];
+  if(c&&name&&c.pt!==name){c.pt=name;c.on=true;plugDirty=true;}
+  if(c&&!c.on){c.on=true;plugDirty=true;}
+});
+setInterval(()=>{
+  for(const [id,x] of plug)if(performance.now()-x.t>5000){plug.delete(id);log('Plugin',`Lost DeskTwin Link on “${x.name||'unnamed track'}”`);}
+  if(plugDirty&&!document.querySelector('dialog[open]')){plugDirty=false;save();if(view!=='diag')draw();}
+  $('ptPill').classList.toggle('on',S.tracks.length>0||plug.size>0);
+  if(plug.size)$('ptText').textContent=`DeskTwin Link · ${plug.size} track${plug.size>1?'s':''}`;
+},700);
 
 /* self-checks for the parsers and the judge */
 console.assert(parseRange('1-3, 7 10-8 60',48).join()==='1,2,3,7,8,9,10','parseRange');

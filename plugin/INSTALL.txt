@@ -1,0 +1,18 @@
+DeskTwin Link: install
+=====================
+
+Insert DeskTwin Link on each track you record from the desk (first insert slot).
+It passes audio through untouched and sends that track's name and level to the
+DeskTwin app on this computer. Open the DeskTwin app and the plugin lamp shows LINKED.
+Set "Desk channel" on the plugin's silver knob, or leave it on Auto.
+
+Mac
+  VST3:  copy "DeskTwin Link.vst3" to  ~/Library/Audio/Plug-Ins/VST3/
+  AU:    copy "DeskTwin Link.component" to  ~/Library/Audio/Plug-Ins/Components/
+  Then run once in Terminal:  xattr -cr ~/Library/Audio/Plug-Ins/VST3/"DeskTwin Link.vst3" ~/Library/Audio/Plug-Ins/Components/"DeskTwin Link.component"
+
+Windows
+  VST3:  copy the "DeskTwin Link.vst3" folder to  C:\Program Files\Common Files\VST3\
+
+Pro Tools (AAX) is coming once Avid's plug-in signing is in place.
+Help: bencloudsolutions@gmail.com

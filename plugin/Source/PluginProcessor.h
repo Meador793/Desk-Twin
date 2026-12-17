@@ -1,0 +1,61 @@
+#pragma once
+#include <juce_audio_utils/juce_audio_utils.h>
+
+// Pass-through insert: measures the track's level and reports it, with the DAW's track name,
+// to the DeskTwin app over UDP on this computer (127.0.0.1:47800), 20 times a second.
+class DeskTwinLink final : public juce::AudioProcessor, private juce::Timer
+{
+public:
+    static constexpr int port = 47800;
+
+    DeskTwinLink();
+    ~DeskTwinLink() override;
+
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void prepareToPlay (double, int) override {}
+    void releaseResources() override {}
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using AudioProcessor::processBlock;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return "DeskTwin Link"; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+    void updateTrackProperties (const TrackProperties&) override;
+
+    juce::AudioParameterInt* deskChannel = nullptr; // 0 = let DeskTwin assign
+    juce::String getTrackName() const;
+    float getLastPeakDb() const { return lastPeakDb.load(); }
+    bool appSeen() const { return juce::Time::getMillisecondCounter() - lastAck.load() < 2000; }
+
+    // Builds the JSON message; static so it can be checked without a host.
+    static juce::String makeMessage (const juce::String& id, const juce::String& name, juce::uint32 argb,
+                                     bool hasColour, int ch, float peakDb, float rmsDb, bool bye);
+    static float toDb (float gain) { return gain > 0.0f ? juce::Decibels::gainToDecibels (gain, -120.0f) : -120.0f; }
+
+private:
+    void timerCallback() override;
+    void send (bool bye);
+
+    const juce::String id = juce::Uuid().toString();
+    juce::DatagramSocket socket { false };
+    mutable juce::CriticalSection nameLock;
+    juce::String trackName;
+    juce::uint32 trackColour = 0;
+    bool hasColour = false;
+
+    std::atomic<float> peak { 0.0f }, sumSq { 0.0f }, lastPeakDb { -120.0f };
+    std::atomic<int> samples { 0 };
+    std::atomic<juce::uint32> lastAck { 0 };
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeskTwinLink)
+};

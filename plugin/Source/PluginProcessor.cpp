@@ -1,0 +1,113 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+namespace
+{
+    // Lock-free accumulate for the audio thread.
+    void atomicMax (std::atomic<float>& a, float v) { float c = a.load(); while (v > c && ! a.compare_exchange_weak (c, v)) {} }
+    void atomicAdd (std::atomic<float>& a, float v) { float c = a.load(); while (! a.compare_exchange_weak (c, c + v)) {} }
+}
+
+DeskTwinLink::DeskTwinLink()
+    : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+{
+    addParameter (deskChannel = new juce::AudioParameterInt ({ "deskChannel", 1 }, "Desk channel", 0, 128, 0,
+                      juce::AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return v == 0 ? juce::String ("Auto") : juce::String (v); })));
+    socket.bindToPort (0, "127.0.0.1");
+    startTimerHz (20);
+}
+
+DeskTwinLink::~DeskTwinLink()
+{
+    stopTimer();
+    send (true);
+}
+
+bool DeskTwinLink::isBusesLayoutSupported (const BusesLayout& l) const
+{
+    const auto in = l.getMainInputChannelSet();
+    return in == l.getMainOutputChannelSet() && (in == juce::AudioChannelSet::mono() || in == juce::AudioChannelSet::stereo());
+}
+
+void DeskTwinLink::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    float p = 0.0f, s = 0.0f;
+    for (int c = 0; c < buffer.getNumChannels(); ++c)
+    {
+        const float* d = buffer.getReadPointer (c);
+        for (int i = 0; i < buffer.getNumSamples(); ++i) { const float a = std::abs (d[i]); p = juce::jmax (p, a); s += d[i] * d[i]; }
+    }
+    atomicMax (peak, p);
+    atomicAdd (sumSq, s);
+    samples += buffer.getNumSamples() * juce::jmax (1, buffer.getNumChannels());
+    // Audio passes through untouched.
+}
+
+void DeskTwinLink::updateTrackProperties (const TrackProperties& p)
+{
+    {
+        const juce::ScopedLock sl (nameLock);
+        trackName = p.name.value_or (juce::String());
+        hasColour = p.colourARGB.has_value();
+        trackColour = p.colourARGB.value_or (0);
+    }
+    if (auto* e = getActiveEditor()) e->repaint();
+}
+
+juce::String DeskTwinLink::getTrackName() const
+{
+    const juce::ScopedLock sl (nameLock);
+    return trackName;
+}
+
+juce::String DeskTwinLink::makeMessage (const juce::String& id, const juce::String& name, juce::uint32 argb,
+                                        bool hasCol, int ch, float peakDb, float rmsDb, bool bye)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("v", 1);
+    o->setProperty ("id", id);
+    if (bye) { o->setProperty ("bye", true); return juce::JSON::toString (juce::var (o), true); }
+    o->setProperty ("name", name);
+    if (hasCol) o->setProperty ("colour", "#" + juce::String::toHexString ((int) (argb & 0xffffff)).paddedLeft ('0', 6));
+    o->setProperty ("ch", ch);
+    o->setProperty ("peak", std::round (peakDb * 10.0f) / 10.0f);
+    o->setProperty ("rms", std::round (rmsDb * 10.0f) / 10.0f);
+    return juce::JSON::toString (juce::var (o), true);
+}
+
+void DeskTwinLink::send (bool bye)
+{
+    const float p = peak.exchange (0.0f), s = sumSq.exchange (0.0f);
+    const int n = samples.exchange (0);
+    const float pDb = toDb (p), rDb = toDb (n > 0 ? std::sqrt (s / (float) n) : 0.0f);
+    lastPeakDb = pDb;
+
+    juce::String name; juce::uint32 col; bool hc;
+    { const juce::ScopedLock sl (nameLock); name = trackName; col = trackColour; hc = hasColour; }
+
+    const auto msg = makeMessage (id, name, col, hc, deskChannel->get(), pDb, rDb, bye);
+    socket.write ("127.0.0.1", port, msg.toRawUTF8(), (int) msg.getNumBytesAsUTF8());
+
+    // The app answers each message; any reply means it's running.
+    char reply[32];
+    while (socket.waitUntilReady (true, 0) == 1 && socket.read (reply, (int) sizeof (reply), false) > 0)
+        lastAck = juce::Time::getMillisecondCounter();
+}
+
+void DeskTwinLink::timerCallback() { send (false); }
+
+void DeskTwinLink::getStateInformation (juce::MemoryBlock& dest)
+{
+    juce::MemoryOutputStream (dest, false).writeInt (deskChannel->get());
+}
+
+void DeskTwinLink::setStateInformation (const void* data, int size)
+{
+    if (size >= 4) *deskChannel = juce::jlimit (0, 128, (int) juce::MemoryInputStream (data, (size_t) size, false).readInt());
+}
+
+juce::AudioProcessorEditor* DeskTwinLink::createEditor() { return new DeskTwinLinkEditor (*this); }
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new DeskTwinLink(); }
