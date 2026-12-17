@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # Text and website edits don't change the plug-ins, so they don't rebuild them.
+    paths-ignore: ['**.md', 'docs/**', 'website/**', 'LICENSE']
   workflow_dispatch:
 
 permissions:
