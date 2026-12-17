@@ -8,7 +8,7 @@
 |---|---|
 | ![This Track page](docs/images/track.jpg) | ![Console picker](docs/images/console.jpg) |
 
-**[Download the latest release](../../releases/latest)** · **[Website](https://meador793.github.io/Desk-Twin/)**
+**[Download](#download)** · **[Website](https://meador793.github.io/Desk-Twin/)**
 
 Free, open-source plug-in (VST3, AU, AAX) for analog consoles. Insert it on each track you record from the desk and every copy shares one view of the whole console:
 
@@ -19,29 +19,32 @@ Free, open-source plug-in (VST3, AU, AAX) for analog consoles. Insert it on each
 
 The first copy loaded becomes the hub on `127.0.0.1:47800` (UDP, this computer only); the others report to it and get the whole console back. If the hub's track is removed, another copy takes over. This also works in hosts that run plug-ins in separate processes.
 
+## Download
+
+No building needed: download the zip for your computer, unzip it and copy the plug-in into place.
+
+| Computer | Download | Works in |
+|---|---|---|
+| **Mac** (Apple Silicon and Intel) | **[DeskTwin-Mac.zip](https://github.com/Meador793/Desk-Twin/releases/latest/download/DeskTwin-Mac.zip)** | Logic, GarageBand (AU) · Ableton, Cubase, FL Studio, Studio One, REAPER, Bitwig and more (VST3) |
+| **Windows** (64-bit) | **[DeskTwin-Windows.zip](https://github.com/Meador793/Desk-Twin/releases/latest/download/DeskTwin-Windows.zip)** | Ableton, Cubase, FL Studio, Studio One, REAPER, Bitwig and more (VST3) |
+| **Pro Tools** (Mac) | **[DeskTwin-AAX-ProTools-Audient-ASP8024-HE-Mac.zip](https://github.com/Meador793/Desk-Twin/releases/latest/download/DeskTwin-AAX-ProTools-Audient-ASP8024-HE-Mac.zip)** | Pro Tools edition preset to the Audient ASP8024-HE. Loads once Avid/PACE signing is done |
+
+**Install on Mac:** copy `DeskTwin.vst3` to `~/Library/Audio/Plug-Ins/VST3/` and `DeskTwin.component` to `~/Library/Audio/Plug-Ins/Components/`, then restart your DAW.
+**Install on Windows:** copy the `DeskTwin.vst3` folder to `C:\Program Files\Common Files\VST3\`, then restart your DAW.
+
+Then insert DeskTwin on each track you record from the desk and pick your console on the CONSOLE page. All versions: [Releases](../../releases).
+
 ## Formats per DAW
 
 Logic Pro / GarageBand: AU only. Pro Tools: AAX only (needs PACE signing, see `plugin/AAX-README.txt`). Cubase/Nuendo 14+: VST3 (VST2 off by default). Bitwig: VST3 (no AU). Live, FL Studio, REAPER, Studio One, Digital Performer: VST3, or AU on Mac. No VST2: Steinberg no longer licenses it.
 
-## Build it yourself
-
-Mac (Apple Silicon or Intel): `./build-mac.sh` (add `--install` to put the VST3 and AU in place). It makes the universal VST3 + AU zip and the Audient Pro Tools AAX zip in `dist/`.
-Windows: `.\build-win.ps1` in PowerShell (add `-Install`).
-
-By hand:
-
-```
-cmake -S plugin -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target DeskTwinLink_All
-```
-
-Mac universal: add `-G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`. A console edition preset to one desk: `-DDT_DESK_NAME="Audient ASP8024-HE" -DDT_DESK_CH=48`. `-DDT_SNAPSHOT=ON` adds a self-test that also renders every page to PNG.
-
-Every push to `main` builds the Mac (universal) and Windows zips plus the Audient AAX edition on GitHub Actions and attaches them to the public release for the version in `VERSION`.
-
 ## Website
 
 `docs/` is the GitHub Pages site (Settings → Pages → Deploy from a branch → `main` / `/docs`). `website/` is the same site for Vercel or any static host.
+
+## For developers
+
+You only need this to change the code: see [BUILDING.md](BUILDING.md).
 
 ## Licence
 

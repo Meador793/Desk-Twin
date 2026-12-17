@@ -20,11 +20,10 @@ Which file for which DAW
   Digital Performer ............ AU or VST3
   Anything else ................ VST3 (AU on Mac if VST3 isn't supported)
 
-Mac (one download runs on Apple Silicon and Intel)
+Mac (one download runs on Apple Silicon and Intel; signed and notarized by Apple)
   VST3:  copy "DeskTwin.vst3" to  ~/Library/Audio/Plug-Ins/VST3/
   AU:    copy "DeskTwin.component" to  ~/Library/Audio/Plug-Ins/Components/
-  Then run once in Terminal:
-    xattr -cr ~/Library/Audio/Plug-Ins/VST3/DeskTwin.vst3 ~/Library/Audio/Plug-Ins/Components/DeskTwin.component
+  Then restart your DAW.
 
 Windows
   VST3:  copy the "DeskTwin.vst3" folder to  C:\Program Files\Common Files\VST3\

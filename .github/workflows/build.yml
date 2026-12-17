@@ -79,7 +79,7 @@ jobs:
           fi
           cp "$GITHUB_WORKSPACE/plugin/INSTALL.txt" pkg/
           # AAX is built to prove it compiles but only ships once PACE-signed.
-          (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-$v-mac.zip" .)
+          (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-Mac.zip" .)
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -88,7 +88,7 @@ jobs:
           New-Item -ItemType Directory pkg | Out-Null
           Copy-Item -Recurse "build/DeskTwinLink_artefacts/Release/VST3/DeskTwin.vst3" pkg/
           Copy-Item plugin/INSTALL.txt pkg/
-          Compress-Archive -Path pkg/* -DestinationPath "DeskTwin-$v-win.zip"
+          Compress-Archive -Path pkg/* -DestinationPath "DeskTwin-Windows.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: plugins-${{ matrix.name }}
@@ -112,7 +112,7 @@ jobs:
           codesign --force --deep -s - "DeskTwin.aaxplugin"
           mkdir pkg && cp -R "DeskTwin.aaxplugin" pkg/
           cp "$GITHUB_WORKSPACE/plugin/AAX-README.txt" "$GITHUB_WORKSPACE/plugin/sign-aax.sh" pkg/
-          (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-AAX-Audient-ASP8024-HE-$v-mac-universal.zip" .)
+          (cd pkg && zip -qry "$GITHUB_WORKSPACE/DeskTwin-AAX-ProTools-Audient-ASP8024-HE-Mac.zip" .)
       - uses: actions/upload-artifact@v4
         with:
           name: aax-audient
