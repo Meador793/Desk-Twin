@@ -1,43 +1,68 @@
-// Self-test + screenshot: checks the UDP message and meter colour rule, then renders the editor to a PNG.
+// Self-test + screenshots: checks the UDP messages and meter colour rule, then renders both pages to PNGs.
+// Usage: DeskTwinSnapshot <out-prefix>
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 
 static int fail (const char* what) { std::fprintf (stderr, "FAIL: %s\n", what); return 1; }
+
+static void save (juce::Component& c, const juce::String& path)
+{
+    auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 2.0f);
+    juce::File f (path); f.deleteFile();
+    juce::FileOutputStream out (f);
+    juce::PNGImageFormat().writeImageToStream (img, out);
+}
 
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
 
     auto v = juce::JSON::parse (DeskTwinLink::makeMessage ("abc", "Kick In", 0xffe5484d, true, 3, -12.34f, -20.0f, false));
-    if (v["name"].toString() != "Kick In") return fail ("name");
-    if ((int) v["ch"] != 3) return fail ("ch");
-    if (v["colour"].toString() != "#e5484d") return fail ("colour");
+    if (v["name"].toString() != "Kick In" || (int) v["ch"] != 3 || v["colour"].toString() != "#e5484d") return fail ("message fields");
     if (std::abs ((double) v["peak"] + 12.3) > 0.01) return fail ("peak rounding");
     auto bye = juce::JSON::parse (DeskTwinLink::makeMessage ("abc", "x", 0, false, 0, 0, 0, true));
     if (! (bool) bye["bye"] || bye.hasProperty ("name")) return fail ("bye");
-    if (DeskTwinLinkEditor::meterColour (true) == DeskTwinLinkEditor::meterColour (false)) return fail ("meter colours");
     if (DeskTwinLinkEditor::meterColour (true).getRed() < 200 || DeskTwinLinkEditor::meterColour (false).getGreen() < 200) return fail ("red/green");
 
-    DeskTwinLink p;
-    juce::AudioProcessor::TrackProperties tp; tp.name = "Snare Top"; tp.colourARGB = 0xffe5484d;
-    p.updateTrackProperties (tp);
-    *p.deskChannel = 3;
-    std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+    juce::String desk;
+    auto mix = DeskTwinLink::parseMixerReply (R"({"m":[[1,"Kick In",-12,0,"me"],[2,"Snare",0.2,1,"x"],[0,"bad",0,0],[3]],"desk":"SSL Origin"})", "me", &desk);
+    if (mix.size() != 2 || ! mix[0].mine || mix[1].mine || ! mix[1].clip || mix[0].name != "Kick In" || desk != "SSL Origin") return fail ("mixer reply");
+    if (! DeskTwinLink::parseMixerReply ("ok", "me").empty() || ! DeskTwinLink::parseMixerReply ("{garbage", "me").empty()) return fail ("bad reply");
 
-    const float level = argc > 2 ? juce::String (argv[2]).getFloatValue() : 0.45f;
+    // A small session: several instances in this process feed the mixer page.
+    const std::vector<std::pair<const char*, float>> tracks { { "Kick In", 0.4f }, { "Kick Out", 0.3f }, { "Snare Top", 0.6f }, { "Snare Btm", 0.2f },
+                                                              { "Hat", 0.15f }, { "Toms", 0.35f }, { "OH L", 0.5f }, { "OH R", 0.48f },
+                                                              { "Bass DI", 1.3f }, { "Gtr 1", 0.25f }, { "Lead Vox", 0.7f }, { "", 0.0f } };
+    std::vector<std::unique_ptr<DeskTwinLink>> procs;
+    for (size_t i = 0; i < tracks.size(); ++i)
+    {
+        auto p = std::make_unique<DeskTwinLink>();
+        juce::AudioProcessor::TrackProperties tp; tp.name = juce::String (tracks[i].first);
+        p->updateTrackProperties (tp);
+        procs.push_back (std::move (p));
+    }
+    auto& me = *procs[2];
+    std::unique_ptr<juce::AudioProcessorEditor> ed (me.createEditor());
     for (int k = 0; k < 12; ++k)
     {
-        juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m;
-        for (int c = 0; c < 2; ++c) for (int i = 0; i < 512; ++i) b.setSample (c, i, level * std::sin (0.05f * (float) i));
-        p.processBlock (b, m);
+        for (size_t i = 0; i < procs.size(); ++i)
+        {
+            juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m;
+            for (int c = 0; c < 2; ++c) for (int s = 0; s < 512; ++s) b.setSample (c, s, tracks[i].second * std::sin (0.05f * (float) s));
+            procs[i]->processBlock (b, m);
+        }
         juce::MessageManager::getInstance()->runDispatchLoopUntil (60);
     }
+    auto* e = dynamic_cast<DeskTwinLinkEditor*> (ed.get());
+    if (e == nullptr || e->getStrips().data().size() != procs.size()) return fail ("mixer page strips");
+    if (! e->getStrips().data()[2].mine) return fail ("own strip highlighted");
+
     if (argc > 1)
     {
-        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
-        juce::File f (argv[1]); f.deleteFile();
-        juce::FileOutputStream out (f);
-        juce::PNGImageFormat().writeImageToStream (img, out);
+        save (*ed, juce::String (argv[1]) + "-mixer.png");
+        e->showMixer (false);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (60);
+        save (*ed, juce::String (argv[1]) + "-track.png");
     }
     std::puts ("plugin self-test passed");
     return 0;

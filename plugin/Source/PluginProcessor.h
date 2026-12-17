@@ -6,6 +6,8 @@
 class DeskTwinLink final : public juce::AudioProcessor, private juce::Timer
 {
 public:
+    struct Strip { int ch = 0; juce::String name; float peakDb = -120.0f; bool clip = false; bool mine = false; };
+
     static constexpr int port = 47800;
 
     DeskTwinLink();
@@ -33,6 +35,13 @@ public:
     void updateTrackProperties (const TrackProperties&) override;
 
     juce::AudioParameterInt* deskChannel = nullptr; // 0 = let DeskTwin assign
+
+    // Every channel for the mixer page: from the DeskTwin app when it's running, otherwise
+    // from the DeskTwin Link instances loaded in this DAW process.
+    std::vector<Strip> getMixer() const;
+    juce::String getDeskName() const;
+    bool mixerFromApp() const;
+    static std::vector<Strip> parseMixerReply (const juce::String& json, const juce::String& myId, juce::String* deskName = nullptr);
     juce::String getTrackName() const;
     float getLastPeakDb() const { return lastPeakDb.load(); }
     bool appSeen() const { return juce::Time::getMillisecondCounter() - lastAck.load() < 2000; }
@@ -56,6 +65,11 @@ private:
     std::atomic<float> peak { 0.0f }, sumSq { 0.0f }, lastPeakDb { -120.0f };
     std::atomic<int> samples { 0 };
     std::atomic<juce::uint32> lastAck { 0 };
+
+    mutable juce::CriticalSection mixLock;
+    std::vector<Strip> appMix;
+    juce::String appDesk;
+    juce::uint32 appMixAt = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeskTwinLink)
 };

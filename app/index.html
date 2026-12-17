@@ -116,16 +116,36 @@ aside h2{margin:0;font-size:20px}
 .chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(46px,1fr));gap:5px}
 .chips button{min-height:40px;padding:2px;font-size:13px;border-left:3px solid var(--c)}
 .chips button[aria-pressed=true]{background:#3b2f1a;border-color:var(--acc);border-left-color:var(--c);color:#fff;font-weight:600}
-.flow{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:12px;margin:6px 0}
-.flow span{padding:3px 7px;border-radius:4px;background:#2f3138;color:var(--dim)}
-.flow span.ok{background:#1d3b27;color:#9be2b0}.flow span.warn{background:#4a3c14;color:#f5dc8e}.flow span.fail{background:#4d1d1f;color:#ffb3b4}
-.flow em{color:var(--dim);font-style:normal}
-.dr{background:var(--strip);border:1px solid var(--line);border-left:4px solid var(--v);border-radius:8px;padding:10px 12px;margin-bottom:8px}
-.dr h3{margin:0;font-size:19px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
-.dr h3 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--dim);font-weight:400}
-.dr h3 .vd{margin-left:auto;font-size:14px;color:var(--v)}
-.dr ul{margin:4px 0 0;padding-left:18px;font-size:14px}
-.dr li b{font-weight:600}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--dim);margin:0 0 12px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px;background:var(--k)}
+.map{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:26px;margin:0 0 18px;position:relative}
+@media(max-width:760px){.map{grid-template-columns:minmax(0,1fr);gap:18px}}
+.blk{position:relative;background:var(--strip);border:2px solid var(--k);border-radius:12px;padding:12px 12px 10px;min-height:118px;box-shadow:0 0 0 4px color-mix(in srgb,var(--k) 15%,transparent)}
+.blk::after{content:"";position:absolute;right:-24px;top:50%;width:22px;height:2px;background:var(--line)}
+.blk::before{content:"";position:absolute;right:-26px;top:calc(50% - 5px);border:6px solid transparent;border-left:8px solid var(--line);z-index:1}
+.blk:last-child::after,.blk:last-child::before{display:none}
+@media(max-width:760px){.blk::after{right:auto;left:50%;top:auto;bottom:-18px;width:2px;height:16px}.blk::before{right:auto;left:calc(50% - 6px);top:auto;bottom:-24px;border-left:6px solid transparent;border-top:8px solid var(--line)}}
+.blk small{display:block;font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.04em}
+.blk b{display:block;font:700 19px/1.1 "Barlow Condensed",sans-serif;margin:2px 0 4px}
+.blk p{margin:0;font-size:13px;color:var(--dim)}
+.blk .st2{margin-top:8px;font-size:13px;font-weight:600;color:var(--k)}
+.lane{background:var(--strip);border:1px solid var(--line);border-left:5px solid var(--k);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.lane h3{margin:0 0 8px;font-size:19px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.lane h3 small{font-family:Barlow,sans-serif;font-size:13px;color:var(--dim);font-weight:400}
+.lane h3 .vd{margin-left:auto;font-size:14px;color:var(--k)}
+.chain{display:flex;align-items:stretch;overflow-x:auto;padding:4px 2px 6px}
+.node{flex:1 0 96px;min-width:96px;background:#1d1f24;border:2px solid var(--k);border-radius:9px;padding:6px 8px;font-size:12px;position:relative}
+.node b{display:block;font-size:13px;color:var(--ink)}
+.node span{color:var(--dim)}
+.wire{flex:0 0 22px;align-self:center;height:3px;background:var(--k)}
+.node.stop{box-shadow:0 0 0 3px color-mix(in srgb,var(--clip) 35%,transparent);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--clip) 15%,transparent)}}
+.stopmsg{margin:6px 0 0;padding:8px 10px;border-radius:8px;background:#3a1a1c;color:#ffd0d1;font-size:14px}
+.stopmsg b{color:#fff}
+.fix{margin:6px 0 0;padding-left:20px;font-size:14px;color:var(--ink)}
+.fix li{margin:2px 0}
+.notes{margin:6px 0 0;font-size:13px;color:var(--dim)}
+.okfold{font-size:14px;color:var(--dim)}
 .sum{display:flex;flex-wrap:wrap;gap:16px;margin:0 0 10px;font-size:15px}
 .sum b{font-size:24px;font-family:"Barlow Condensed",sans-serif;margin-right:4px}
 #prog{height:4px;background:var(--line);border-radius:2px;overflow:hidden}#prog i{display:block;height:100%;width:0;background:var(--acc)}
@@ -458,11 +478,28 @@ $('mRead').onclick=async()=>{
 /* diagnostics */
 let res={},running=false;
 const FLOW=['Source','Preamp','EQ','Fader','Bus','Interface in','Pro Tools'];
+const ST={ok:'var(--ok)',warn:'var(--warn)',fail:'var(--clip)',idle:'#5c6068'};
+const worst=a=>a.includes('fail')?'fail':a.includes('warn')?'warn':a.includes('ok')?'ok':'idle';
 function drawDiag(){
   const g=$('grid');g.className='';
-  $('hint').textContent='Pick the channels this session uses, then run a check while the sources are making sound (players playing, or a tone/talk into each mic).';
+  $('hint').textContent='Pick the channels this session uses, then run a check while the sources are making sound (players playing, or someone talking into each mic). The map follows your signal from left to right.';
   const sel=new Set(S.diag),list=S.ch.filter(c=>sel.has(c.n)),R=list.map(c=>res[c.n]).filter(Boolean);
-  const cnt=v=>R.filter(r=>r.v===v).length;
+  const nodeSt=f=>worst(R.map(r=>r.nodes[f]||'idle'));
+  const count=f=>{const n=R.filter(r=>r.nodes[f]==='fail').length,w=R.filter(r=>r.nodes[f]==='warn').length;return R.length?(n?`${n} problem${n>1?'s':''}`:w?`${w} to check`:'All good'):'Not checked';};
+  const desk=worst(['Preamp','EQ','Fader'].map(nodeSt));
+  const iface=chans?`${$('ifText').textContent}`:plug.size?`Levels via DeskTwin Link`:'Not connected';
+  const daw=plug.size?`${plug.size} track${plug.size>1?'s':''} linked by plugin`:S.tracks.length?`${S.tracks.length} track names read`:'No track names yet';
+  const blocks=[
+    ['Sources','Mics & instruments',`${list.length} selected channel${list.length===1?'':'s'}`,nodeSt('Source'),count('Source')],
+    ['Console',S.desk.name,`Preamp · EQ · fader on ${S.ch.length} channels`,desk,R.length?(()=>{const n=R.filter(r=>['Preamp','EQ','Fader'].some(f=>r.nodes[f]==='fail')).length;return n?`${n} problem${n>1?'s':''}`:R.some(r=>['Preamp','EQ','Fader'].some(f=>r.nodes[f]==='warn'))?'Some to check':'All good';})():'Not checked'],
+    ['Routing',`${S.bus.length} multitrack bus${S.bus.length===1?'':'es'}`,'Bus or direct out to interface',nodeSt('Bus'),count('Bus')],
+    ['Interface','Audio interface',iface,chans||plug.size?nodeSt('Interface in'):'idle',chans||plug.size?count('Interface in'):'Connect to test'],
+    ['DAW','Pro Tools / DAW tracks',daw,nodeSt('Pro Tools'),count('Pro Tools')]
+  ];
+  const order={fail:0,warn:1,ok:2,idle:3};
+  const lanes=list.slice().sort((x,y)=>order[res[x.n]?.v||'idle']-order[res[y.n]?.v||'idle']||x.n-y.n);
+  const passing=lanes.filter(c=>res[c.n]?.v==='ok');
+  const shown=lanes.filter(c=>res[c.n]?.v!=='ok'||showOk);
   g.innerHTML=`<div class="dsel">
     <div class="row"><b style="font-size:15px">${sel.size} of ${S.ch.length} selected</b>
       <button data-a="sel" data-k="use">In use (${S.ch.filter(c=>c.on).length})</button><button data-a="sel" data-k="all">All</button><button data-a="sel" data-k="none">None</button>
@@ -471,19 +508,39 @@ function drawDiag(){
     <div id="prog"><i></i></div>
     <div class="chips">${S.ch.map(c=>`<button data-a="pick" data-n="${c.n}" aria-pressed="${sel.has(c.n)}" style="--c:${c.on?C[c.color]==C.grey?'var(--ok)':C[c.color]:'transparent'}" title="${esc(label(c))}">${c.n}</button>`).join('')}</div>
   </div>
-  ${R.length?`<div class="sum"><span><b style="color:var(--clip)">${cnt('fail')}</b>problems</span><span><b style="color:var(--warn)">${cnt('warn')}</b>warnings</span><span><b style="color:var(--ok)">${cnt('ok')}</b>passing</span></div>`:''}
-  ${list.length?list.map(c=>diagRow(c,res[c.n])).join(''):'<p class="hint">No channels selected. Use “In use”, a range, or tap channel numbers.</p>'}`;
+  <div class="legend"><span><i style="--k:var(--ok)"></i>Signal OK</span><span><i style="--k:var(--warn)"></i>Worth checking</span><span><i style="--k:var(--clip)"></i>Signal stops or breaks here</span><span><i style="--k:#5c6068"></i>Not checked</span></div>
+  <div class="map">${blocks.map(([t,b,p,st,txt])=>`<div class="blk" style="--k:${ST[st]}"><small>${esc(t)}</small><b>${esc(b)}</b><p>${esc(p)}</p><div class="st2">${esc(txt)}</div></div>`).join('')}</div>
+  ${list.length?shown.map(c=>lane(c,res[c.n])).join(''):'<p class="hint">No channels selected. Use “In use”, a range, or tap channel numbers.</p>'}
+  ${passing.length&&!showOk?`<p class="okfold">${passing.length} channel${passing.length>1?'s':''} passing all the way to the DAW. <button data-a="showok">Show them</button></p>`:''}`;
 }
-function diagRow(c,r){
-  const v=r?.v||'idle',col={fail:'var(--clip)',warn:'var(--warn)',ok:'var(--ok)',idle:'var(--line)'}[v];
-  const nodes=r?.nodes||{};
-  return `<div class="dr" style="--v:${col}"><h3>Ch ${c.n} · ${esc(label(c))} <small>In ${c.io||'–'}${c.pt?` → PT ${esc(c.pt)}`:''}${r?.peak!=null?` · peak ${r.peak>-99?r.peak.toFixed(1)+' dBFS':'−∞'}`:''}</small><span class="vd">${{fail:'Problem',warn:'Check',ok:'Passing',idle:'Not checked'}[v]}</span></h3>
-    <div class="flow">${FLOW.map((f,k)=>`${k?'<em>→</em>':''}<span class="${nodes[f]||''}">${f}</span>`).join('')}</div>
-    ${r?.issues.length?`<ul>${r.issues.map(x=>`<li><b>${esc(x[0])}:</b> ${esc(x[1])}</li>`).join('')}</ul>`:''}</div>`;
+let showOk=false;
+$('grid').addEventListener('click',e=>{if(e.target.dataset.a==='showok'){showOk=true;drawDiag();}});
+function lane(c,r){
+  const v=r?.v||'idle',nodes=r?.nodes||{};
+  const steps=[
+    ['Source',c.notes?c.notes.split('\n')[0].slice(0,24):'Mic / instrument'],
+    ['Preamp',`${c.gain} dB${c.v48?' · 48V':''}${c.phase?' · Ø':''}`],
+    ['EQ',c.eq.some(x=>x)?'In use':'Flat'],
+    ['Fader',c.mute?'MUTED':fdb(c.fader)],
+    ['Bus',c.bus?`Bus ${c.bus}`:'Direct out'],
+    ['Interface in',c.io?`Input ${c.io}`:'Not set'],
+    ['Pro Tools',c.pt||'No track']
+  ];
+  const stop=steps.findIndex(([f])=>nodes[f]==='fail');
+  const dead=stop>=0&&/^No signal/.test(r.issues.find(x=>x[2]===steps[stop][0])?.[0]||'');
+  const stOf=k=>dead&&k>stop?'idle':nodes[steps[k][0]]||'idle'; // nothing reaches past a dead stop
+  const stopIss=stop>=0?r.issues.find(x=>x[2]===steps[stop][0]):null;
+  const fixes=r?r.issues.filter(x=>x!==stopIss&&x[3]):[];
+  const notes=r?r.issues.filter(x=>!x[3]):[];
+  return `<div class="lane" style="--k:${ST[v]}"><h3>Ch ${c.n} · ${esc(label(c))}<small>${r?.peak!=null?`peak ${r.peak>-99?r.peak.toFixed(1)+' dBFS':'no signal'}`:''}</small><span class="vd">${{fail:'Signal problem',warn:'Worth checking',ok:'Signal OK end to end',idle:'Not checked yet'}[v]}</span></h3>
+    <div class="chain">${steps.map(([f,d],k)=>`${k?`<i class="wire" style="--k:${ST[dead&&k>stop?'idle':stOf(k-1)]}"></i>`:''}<div class="node${k===stop?' stop':''}" style="--k:${ST[stOf(k)]}"><b>${esc(f==='Pro Tools'?'DAW track':f)}</b><span>${esc(d)}</span></div>`).join('')}</div>
+    ${stopIss?`<div class="stopmsg"><b>${dead?'Signal stops at':'Problem at'} ${esc(steps[stop][0]==='Pro Tools'?'the DAW':steps[stop][0].toLowerCase())}:</b> ${esc(stopIss[0])}. ${esc(stopIss[1])}</div>`:''}
+    ${fixes.length?`<ol class="fix">${fixes.map(x=>`<li><b>${esc(x[0])}:</b> ${esc(x[1])}</li>`).join('')}</ol>`:''}
+    ${notes.length?notes.map(x=>`<p class="notes">${esc(x[0])}: ${esc(x[1])}</p>`).join(''):''}</div>`;
 }
 function judge(c,m){
   const iss=[],nodes={},set=(n,v)=>{if(v==='fail'||nodes[n]!=='fail')nodes[n]=v;};
-  const add=(lvl,node,t,h)=>{iss.push([t,h]);set(node,lvl);};
+  const add=(lvl,node,t,h)=>{iss.push([t,h,node,lvl]);set(node,lvl);};
   if(c.mute)add('fail','Fader','Muted on the desk recall','Unmute the channel, or update the sheet if the desk isn’t actually muted.');
   if(c.fader<=-60)add('fail','Fader','Fader at −∞ on the recall','If this channel feeds the bus post-fader, nothing will reach the interface. Bring the fader up or route pre-fader/direct out.');
   if(!c.io)add('warn','Interface in','No interface input mapped','Set which interface input this channel feeds so it can be metered.');
@@ -492,7 +549,7 @@ function judge(c,m){
   if(c.io&&share.length)add('warn','Bus',`Shares interface in ${c.io} with Ch ${share.map(o=>o.n).join(', ')}`,'Fine if they’re meant to sum on one bus; otherwise one is mis-patched.');
   if(!c.pt)add('warn','Pro Tools','No Pro Tools track mapped','Read Pro Tools tracks, or set the track on this channel.');
   if(m){
-    if(m.peak<-60){add('fail','Interface in','No signal at the interface',`Nothing above −60 dBFS on in ${c.io}. Walk the chain: source playing and cable seated → ${c.v48?'48V on':'48V if it’s a condenser'} → preamp gain up → not muted, fader up → routed to bus ${c.bus||'(none set)'} with bus trim up → patch from bus/direct out to interface in ${c.io} → interface input not muted or padded.`);['Source','Preamp','Fader','Bus'].forEach(n=>nodes[n]??='warn');}
+    if(m.peak<-60){add('fail','Interface in','No signal at the interface',`Nothing above −60 dBFS on in ${c.io}. Walk the chain: source playing and cable seated → ${c.v48?'48V on':'48V if it’s a condenser'} → preamp gain up → not muted, fader up → routed to bus ${c.bus||'(none set)'} with bus trim up → patch from bus/direct out to interface in ${c.io} → interface input not muted or padded.`);['Source','Preamp','EQ','Fader','Bus'].forEach(n=>nodes[n]??='warn');}
     else if(m.peak<-40)add('warn','Preamp',`Very low level (${m.peak.toFixed(1)} dBFS peak)`,'Raise preamp gain; check for a pad, a mic plugged into a line input, a bus trim turned down, or the interface input set to −10.');
     else if(m.peak>-0.5)add('fail','Interface in','Clipping at the interface','Lower the preamp gain or bus trim, or check the interface input trim/pad. The desk has more headroom than the converter.');
     else if(m.peak>-6)add('warn','Interface in',`Hot level (${m.peak.toFixed(1)} dBFS peak)`,'Little headroom left for louder takes. Back the gain off a few dB.');
@@ -503,7 +560,7 @@ function judge(c,m){
     if(m.peak>=-60&&c.pt)iss.push(['Pro Tools side','Signal reaches the interface. If Pro Tools shows nothing, check the track input is In '+c.io+', the track is record-armed or input-monitoring, and the I/O Setup input paths.']);
   }else if(c.io&&!(chans&&c.io>chans))iss.push(['Signal not checked','Connect the interface, or insert DeskTwin Link on this track, to test level and clipping.']);
   if(c.pt&&!nodes['Pro Tools'])nodes['Pro Tools']='ok';
-  const real=iss.filter(x=>x[0]!=='Pro Tools side'&&x[0]!=='Signal not checked');
+  const real=iss.filter(x=>x[3]);
   return{v:Object.values(nodes).includes('fail')?'fail':real.length?'warn':'ok',issues:iss,nodes,peak:m?.peak};
 }
 async function runDiag(){
@@ -620,14 +677,21 @@ async function connect(){
 }
 $('connect').onclick=connect;
 navigator.mediaDevices?.addEventListener?.('devicechange',listDevs);
+const L=new Map(),clipAt=new Map(); // channel -> latest peak dBFS / last clip time
+const peakOf=a=>{a.getFloatTimeDomainData(buf);let p=0;for(let k=0;k<buf.length;k++){const v=Math.abs(buf[k]);if(v>p)p=v;}return p>0?20*Math.log10(p):-99;};
 function tick(){
   const now=performance.now();
+  L.clear();
+  for(const c of S.ch){
+    const a=an[c.io-1],pl=plugFor(c.n);
+    if(!a&&!pl)continue;
+    const db=a?peakOf(a):pl.peak;
+    L.set(c.n,db);if(db>-0.5)clipAt.set(c.n,now);
+  }
   for(const x of meters){
-    const a=an[x.io-1],pl=x.ch&&plugFor(x.ch);
     let db;
-    if(a){a.getFloatTimeDomainData(buf);let p=0;for(let k=0;k<buf.length;k++){const v=Math.abs(buf[k]);if(v>p)p=v;}db=p>0?20*Math.log10(p):-99;}
-    else if(pl)db=pl.peak;
-    else{x.bar.style.height='0';continue;}
+    if(x.ch){if(!L.has(x.ch)){x.bar.style.height='0';continue;}db=L.get(x.ch);}
+    else{const a=an[x.io-1];if(!a){x.bar.style.height='0';continue;}db=peakOf(a);}
     const h=Math.max(0,Math.min(100,(db+60)/60*100));
     x.bar.style.height=h+'%';
     if(db>x.hold||now-x.ht>1500){x.hold=db;x.ht=now;x.pk.style.opacity=db>-60?1:0;x.pk.style.bottom=h+'%';}
@@ -658,6 +722,13 @@ window.desktwin?.onPlugin(d=>{
   if(c&&name&&c.pt!==name){c.pt=name;c.on=true;plugDirty=true;}
   if(c&&!c.on){c.on=true;plugDirty=true;}
 });
+// Whole-mixer snapshot the app hands back to every DeskTwin Link, so each plugin can show all channels.
+setInterval(()=>{
+  if(!window.desktwin?.setMixer)return;
+  const now=performance.now(),idOf=new Map([...plug.values()].map(x=>[x.ch,x.id]));
+  const m=S.ch.filter(c=>c.on||L.has(c.n)).slice(0,128).map(c=>[c.n,label(c).slice(0,24),Math.round((L.get(c.n)??-120)*10)/10,now-(clipAt.get(c.n)??-1e9)<1500?1:0,idOf.get(c.n)||'']);
+  window.desktwin.setMixer(JSON.stringify({m,desk:S.desk.name}));
+},100);
 setInterval(()=>{
   for(const [id,x] of plug)if(performance.now()-x.t>5000){plug.delete(id);log('Plugin',`Lost DeskTwin Link on “${x.name||'unnamed track'}”`);}
   if(plugDirty&&!document.querySelector('dialog[open]')){plugDirty=false;save();if(view!=='diag')draw();}

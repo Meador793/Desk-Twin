@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session, systemPreferences, shell } = require('electron');
+const { app, BrowserWindow, session, systemPreferences, shell, ipcMain } = require('electron');
 const path = require('path');
 const dgram = require('dgram');
 
@@ -27,12 +27,19 @@ app.whenReady().then(async () => {
   win.loadFile(path.join(__dirname, 'app', 'index.html'));
 
   // Receive level + track name from DeskTwin Link plugin instances on this computer only.
+  let mixerJson = '{"m":[]}';
+  const lastFull = new Map();
+  ipcMain.on('desktwin:mixer', (_e, json) => { if (typeof json === 'string' && json.length < 15000) mixerJson = json; });
   const sock = dgram.createSocket('udp4');
   sock.on('message', (buf, from) => {
     if (buf.length > 2048) return;
     let d; try { d = JSON.parse(buf.toString('utf8')); } catch { return; }
     if (!d || typeof d.id !== 'string') return;
-    sock.send('ok', from.port, from.address);
+    // Reply with the whole mixer at most 10x a second per plugin; otherwise a short ack.
+    const now = Date.now(), last = lastFull.get(d.id) || 0;
+    if (now - last >= 100) { lastFull.set(d.id, now); sock.send(mixerJson, from.port, from.address); }
+    else sock.send('ok', from.port, from.address);
+    if (d.bye) lastFull.delete(d.id);
     win?.webContents.send('desktwin:plugin', d);
   });
   sock.on('error', e => console.error('DeskTwin Link listener:', e.message));
