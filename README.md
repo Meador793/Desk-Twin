@@ -13,7 +13,12 @@ The first copy loaded becomes the hub on `127.0.0.1:47800` (UDP, this computer o
 
 Logic Pro / GarageBand: AU only. Pro Tools: AAX only (needs PACE signing, see `plugin/AAX-README.txt`). Cubase/Nuendo 14+: VST3 (VST2 off by default). Bitwig: VST3 (no AU). Live, FL Studio, REAPER, Studio One, Digital Performer: VST3, or AU on Mac. No VST2: Steinberg no longer licenses it.
 
-## Build
+## Build it yourself
+
+Mac (Apple Silicon or Intel): `./build-mac.sh` (add `--install` to put the VST3 and AU in place). It makes the universal VST3 + AU zip and the Audient Pro Tools AAX zip in `dist/`.
+Windows: `.\build-win.ps1` in PowerShell (add `-Install`).
+
+By hand:
 
 ```
 cmake -S plugin -B build -DCMAKE_BUILD_TYPE=Release
