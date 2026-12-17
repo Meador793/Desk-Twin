@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ASP8024-HE console</title>
-<meta name="claude:search" content="A dark mixing-console dashboard for a 48-channel Audient ASP8024 Heritage Edition analog desk used with Pro Tools. Channel strips start blank and are labelled automatically from Pro Tools track names read over Mackie Control MIDI or a Session Info text export, with live input meters from the audio interface. A diagnostics tab checks signal flow on chosen channels for missing signal, low level, clipping, hum, DC offset and routing mistakes, with an activity log of every change. Similar to a console recall sheet or a DAW mixer window.">
+<title>Analog console companion</title>
+<meta name="claude:search" content="A dark mixing-console dashboard for analog desks used with Pro Tools, with presets for major consoles from SSL, Neve, API, Audient, Trident, Harrison, Soundcraft, Allen & Heath, Mackie, Yamaha and Behringer, or any custom channel count. Channel strips start blank and are labelled automatically from Pro Tools track names read over Mackie Control MIDI or a Session Info text export, with live input meters from the audio interface. A diagnostics tab checks signal flow on chosen channels for missing signal, low level, clipping, hum, DC offset and routing mistakes, with an activity log of every change. Similar to a console recall sheet or a DAW mixer window.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -34,12 +34,13 @@ select{background:var(--strip);border:1px solid var(--line);border-radius:6px;mi
 #ioNote:empty{display:none}
 </style>
 <header>
-  <h1>Studio A <small>ASP8024-HE · 48 ch</small></h1>
+  <h1>Studio A <small id="deskName"></small></h1>
   <span class="pill" id="ifPill"><span class="dot"></span><span id="ifText">Interface not connected</span></span>
   <span class="pill" id="ptPill"><span class="dot"></span><span id="ptText">Pro Tools tracks not read</span></span>
   <div class="io">
     <select id="dev" aria-label="Audio interface"><option value="">Default input</option></select>
     <button id="connect">Connect interface</button>
+    <button id="dkBtn">Console</button>
     <button id="ptBtn">Read Pro Tools tracks</button>
     <span id="clock"></span>
   </div>
@@ -83,7 +84,7 @@ main{padding:14px 16px 40px}
 <div class="wrap">
 <main>
   <div class="tabs" role="toolbar">
-    <button data-v="ch" aria-pressed="true">Channels 1–48</button>
+    <button data-v="ch" aria-pressed="true" id="tabCh">Channels</button>
     <button data-v="bus" aria-pressed="false">Buses → Pro Tools</button>
     <button data-v="diag" aria-pressed="false">Diagnostics</button>
     <span class="sp"></span>
@@ -153,6 +154,25 @@ textarea{min-height:160px;font:13px/1.4 ui-monospace,monospace}
 </style>
 <dialog id="ed"><form method="dialog" id="edf"></form></dialog>
 
+<dialog id="dk"><form method="dialog">
+  <div class="dh"><h2>Your console</h2><button value="x" aria-label="Close">✕</button></div>
+  <div class="db2">
+    <p style="margin:0;font-size:14px;color:var(--dim)">The connection works the same on every desk: meters come from your audio interface and names from Pro Tools. Picking your model just lays out the right number of channels, buses and aux sends.</p>
+    <fieldset><legend>Pick your model</legend>
+      <label>Maker <select id="dkB"></select></label>
+      <label>Model <select id="dkM"></select></label>
+      <label>Frame size <select id="dkS"></select></label>
+    </fieldset>
+    <fieldset><legend>Or any other desk</legend>
+      <label>Channels <input id="dkC" type="number" min="1" max="128" step="1"></label>
+      <label>Multitrack buses / groups <input id="dkU" type="number" min="0" max="48" step="1"></label>
+      <label>Aux sends <input id="dkA" type="number" min="0" max="16" step="1"></label>
+    </fieldset>
+    <p class="msg" id="dkMsg"></p>
+  </div>
+  <div class="df"><button value="x">Cancel</button><button type="button" class="pri" id="dkApply">Use this console</button></div>
+</form></dialog>
+
 <dialog id="pt"><form method="dialog">
   <div class="dh"><h2>Read Pro Tools tracks</h2><button value="x" aria-label="Close">✕</button></div>
   <div class="db2">
@@ -202,16 +222,36 @@ textarea{min-height:160px;font:13px/1.4 ui-monospace,monospace}
 <script>
 {
 const C={grey:'#8b8d98',red:'#e5484d',orange:'#f28c28',yellow:'#e9c46a',green:'#46a758',teal:'#12a594',blue:'#3e8ed0',purple:'#a36bdc',pink:'#e5689f'};
-const blank=()=>({
-  ch:Array.from({length:48},(_,i)=>({n:i+1,name:'',color:'grey',gain:0,v48:false,phase:false,hpf:false,eq:[0,0,0,0],aux:[0,0,0,0,0,0],bus:'',fader:0,mute:false,io:i+1,pt:'',on:false,notes:''})),
-  bus:Array.from({length:24},(_,i)=>({n:i+1,name:'',io:i+1,pt:''})),
-  tracks:[],diag:[],log:[]
-});
+/* consoles: frame sizes, multitrack buses/groups and aux sends from maker and retailer specs; null = not published, defaults apply */
+const CONSOLES=[
+ ['SSL','Origin / Origin Evo',[16,32],16,6],['SSL','Duality Fuse',[24,48,72,96],24,6],['SSL','AWS 924 / 948',[24],null,null],['SSL','XL-Desk',[16],6,null],
+ ['AMS Neve','Genesys Black',[16,24,32,40,48,56,64],8,null],['AMS Neve','8424',[24],4,4],
+ ['API','1608-II',[16,32,48],8,8],['API','2448',[24,32,40],8,8],
+ ['Audient','ASP8024-HE',[24,36,48,60,72],24,12],['Audient','ASP4816-HE',[16],16,6],
+ ['Rupert Neve Designs','5088',[16,32,48,64,80],8,8],
+ ['Harrison','32Classic',[32,48],8,5],
+ ['Trident','Series 88',[16,24,32,40,48],8,8],['Trident','78 Series',[16,24,32],8,6],['Trident','68',[16,24],8,null],
+ ['Toft','ATB (discontinued)',[16,24,32],8,null],
+ ['Soundcraft','GB4',[16,24,32,40],4,8],['Soundcraft','GB8',[16,24,32,40,48],8,8],['Soundcraft','Signature 22',[22],null,5],
+ ['Allen & Heath','ZED-420',[20],4,6],['Allen & Heath','ZED-428',[28],4,6],['Allen & Heath','ZED-436',[36],4,6],['Allen & Heath','GL2800',[24,40],null,10],
+ ['Mackie','1604VLZ4',[16],4,null],['Mackie','1642VLZ4',[16],4,4],['Mackie','2404VLZ4',[24],4,6],['Mackie','3204VLZ4',[32],4,null],['Mackie','Onyx24',[24],4,null],
+ ['Yamaha','MG16XU',[16],4,4],['Yamaha','MG20XU',[20],4,4],['Yamaha','MGP24X',[24],4,6],['Yamaha','MGP32X',[32],4,6],
+ ['Behringer','Xenyx X2442USB',[24],4,4],['Behringer','Eurodesk SX2442FX',[24],4,null],['Behringer','Eurodesk SX3242FX',[32],4,2],['Behringer','Eurodesk MX2442A',[20],4,6]
+].map(([b,m,sizes,bus,aux])=>({b,m,sizes,bus,aux}));
+const DEFAULT_DESK={name:'Audient ASP8024-HE',ch:48,bus:24,aux:12};
+const blankCh=(i,aux)=>({n:i+1,name:'',color:'grey',gain:0,v48:false,phase:false,hpf:false,eq:[0,0,0,0],aux:Array(aux).fill(0),bus:'',fader:0,mute:false,io:i+1,pt:'',on:false,notes:''});
+const blankBus=i=>({n:i+1,name:'',io:i+1,pt:''});
+const blank=(d=DEFAULT_DESK)=>({desk:{...d},ch:Array.from({length:d.ch},(_,i)=>blankCh(i,d.aux)),bus:Array.from({length:d.bus},(_,i)=>blankBus(i)),tracks:[],diag:[],log:[]});
+const resize=(st,d)=>({...st,desk:{...d},
+  ch:Array.from({length:d.ch},(_,i)=>{const o=st.ch[i];if(!o)return blankCh(i,d.aux);return{...o,aux:Array.from({length:d.aux},(_,k)=>o.aux[k]??0)};}),
+  bus:Array.from({length:d.bus},(_,i)=>st.bus[i]||blankBus(i)),
+  diag:st.diag.filter(n=>n<=d.ch)});
 const K='asp8024he-recall-v2';
 let S;
 try{S=JSON.parse(localStorage.getItem(K))}catch{}
 if(!S?.ch?.length)S=blank();
 S={...blank(),...S};
+if(!S.desk?.ch)S=resize(S,{...DEFAULT_DESK,ch:S.ch.length,bus:S.bus.length,aux:S.ch[0]?.aux?.length??12});
 const save=()=>{try{localStorage.setItem(K,JSON.stringify(S))}catch{}};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -221,7 +261,7 @@ const blabel=b=>b.name||b.pt||`Bus ${b.n}`;
 let view='ch';
 
 /* parsers (checked by the asserts at the bottom) */
-const parseRange=t=>{const s=new Set();for(const p of t.split(/[\s,]+/)){const m=p.match(/^(\d+)(?:-(\d+))?$/);if(!m)continue;let a=+m[1],b=+(m[2]||m[1]);if(a>b)[a,b]=[b,a];for(let k=a;k<=b&&k<=48;k++)if(k>=1)s.add(k);}return[...s].sort((a,b)=>a-b);};
+const parseRange=(t,max=S.ch.length)=>{const s=new Set();for(const p of t.split(/[\s,]+/)){const m=p.match(/^(\d+)(?:-(\d+))?$/);if(!m)continue;let a=+m[1],b=+(m[2]||m[1]);if(a>b)[a,b]=[b,a];for(let k=a;k<=b&&k<=max;k++)if(k>=1)s.add(k);}return[...s].sort((a,b)=>a-b);};
 const parseTracks=t=>{const tn=[...t.matchAll(/^TRACK NAME:\s*(.+?)\s*$/gm)].map(m=>m[1]);return tn.length?tn:t.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);};
 
 /* activity log */
@@ -234,6 +274,7 @@ function drawLog(){
 /* main views */
 function draw(){
   const g=$('grid'),only=$('inUse').checked;
+  $('deskName').textContent=`${S.desk.name} · ${S.ch.length} ch`;$('tabCh').textContent=`Channels 1–${S.ch.length}`;document.title=`${S.desk.name} · console companion`;
   $('inUseWrap').hidden=view!=='ch';
   if(view==='ch'){
     const list=S.ch.filter(c=>!only||c.on);
@@ -287,7 +328,7 @@ document.querySelector('.tabs').addEventListener('click',e=>{
 
 /* channel + bus editors */
 const ed=$('ed'),edf=$('edf');
-const inOpts=sel=>`<option value="0">None</option>`+Array.from({length:64},(_,k)=>`<option value="${k+1}"${+sel===k+1?' selected':''}>Interface in ${k+1}</option>`).join('');
+const inOpts=sel=>`<option value="0">None</option>`+Array.from({length:Math.max(64,S.ch.length)},(_,k)=>`<option value="${k+1}"${+sel===k+1?' selected':''}>Interface in ${k+1}</option>`).join('');
 const EQN=['HF','HMF','LMF','LF'];
 function openEd(i){
   const c=S.ch[i];
@@ -350,7 +391,7 @@ let found=[];
 const fillDatalist=()=>$('ptTracks').innerHTML=S.tracks.map(t=>`<option value="${esc(t)}">`).join('');
 function showFound(src){
   found=found.filter(Boolean);
-  $('ptList').innerHTML=found.length?`<p style="margin:0 0 6px;font-size:14px">${found.length} tracks from ${esc(src)} → channels 1–${Math.min(found.length,48)}:</p><ol class="tl">${found.map(t=>`<li>${esc(t)}</li>`).join('')}</ol>`:'';
+  $('ptList').innerHTML=found.length?`<p style="margin:0 0 6px;font-size:14px">${found.length} tracks from ${esc(src)} → channels 1–${Math.min(found.length,S.ch.length)}:</p><ol class="tl">${found.map(t=>`<li>${esc(t)}</li>`).join('')}</ol>`:'';
   $('ptApply').disabled=!found.length;
   $('ptApply').dataset.src=src;
 }
@@ -360,7 +401,7 @@ function applyTracks(list,src){
   S.bus.forEach((b,i)=>{b.pt=list[i]||'';});
   S.diag=S.ch.filter(c=>c.on).map(c=>c.n);
   fillDatalist();setPt();
-  log('Pro Tools',`Labelled ${Math.min(list.length,48)} channels from ${src}${list.length>48?` (${list.length-48} extra tracks ignored)`:''}`);
+  const N=S.ch.length;log('Pro Tools',`Labelled ${Math.min(list.length,N)} channels from ${src}${list.length>N?` (${list.length-N} extra tracks ignored)`:''}`);
   draw();
 }
 const setPt=()=>{$('ptPill').classList.toggle('on',S.tracks.length>0);$('ptText').textContent=S.tracks.length?`Pro Tools · ${S.tracks.length} tracks`:'Pro Tools tracks not read';};
@@ -423,7 +464,7 @@ function drawDiag(){
   const sel=new Set(S.diag),list=S.ch.filter(c=>sel.has(c.n)),R=list.map(c=>res[c.n]).filter(Boolean);
   const cnt=v=>R.filter(r=>r.v===v).length;
   g.innerHTML=`<div class="dsel">
-    <div class="row"><b style="font-size:15px">${sel.size} of 48 selected</b>
+    <div class="row"><b style="font-size:15px">${sel.size} of ${S.ch.length} selected</b>
       <button data-a="sel" data-k="use">In use (${S.ch.filter(c=>c.on).length})</button><button data-a="sel" data-k="all">All</button><button data-a="sel" data-k="none">None</button>
       <input type="text" id="dRange" placeholder="e.g. 1-8, 13, 17-24" aria-label="Channel range"><button data-a="sel" data-k="range">Select range</button>
       <span style="flex:1"></span><button class="pri" data-a="run"${running?' disabled':''}>${running?'Listening…':'Run check (3 s)'}</button></div>
@@ -499,17 +540,44 @@ async function runDiag(){
   if(view==='diag')drawDiag();
 }
 
+/* console picker */
+const brands=[...new Set(CONSOLES.map(c=>c.b))];
+const opts=(a,f=x=>x)=>a.map((x,i)=>`<option value="${i}">${esc(f(x))}</option>`).join('');
+let pick=null;
+function dkModels(){const list=CONSOLES.filter(c=>c.b===brands[$('dkB').value]);$('dkM').innerHTML=opts(list,c=>c.m);$('dkM').dataset.ix=JSON.stringify(list.map(c=>CONSOLES.indexOf(c)));dkSizes();}
+function dkSizes(){pick=CONSOLES[JSON.parse($('dkM').dataset.ix)[$('dkM').value]];$('dkS').innerHTML=opts(pick.sizes,n=>n+' channels');dkFill();}
+function dkFill(){$('dkC').value=pick.sizes[$('dkS').value];$('dkU').value=pick.bus??8;$('dkA').value=pick.aux??6;dkCheck();}
+function dkDesk(){const ch=Math.max(1,Math.min(128,+$('dkC').value|0)),bus=Math.max(0,Math.min(48,+$('dkU').value|0)),aux=Math.max(0,Math.min(16,+$('dkA').value|0));
+  const match=pick&&pick.sizes.includes(ch)&&(pick.bus??8)===bus&&(pick.aux??6)===aux;
+  return{name:match?`${pick.b} ${pick.m}`:'Custom console',ch,bus,aux};}
+function dkCheck(){
+  const d=dkDesk(),lost=S.ch.slice(d.ch).filter(c=>c.name||c.pt||c.notes||c.on).map(c=>c.n);
+  const unk=pick&&(pick.bus==null||pick.aux==null)&&d.name!=='Custom console'?' Bus or aux counts for this model aren’t published, so defaults are filled in; correct them if your desk differs.':'';
+  $('dkMsg').textContent=(lost.length?`Channels ${lost[0]}–${lost[lost.length-1]} have labels or settings that will be removed.`:'')+unk;
+}
+$('dkB').innerHTML=opts(brands);
+$('dkB').onchange=dkModels;$('dkM').onchange=dkSizes;$('dkS').onchange=dkFill;
+['dkC','dkU','dkA'].forEach(i=>$(i).oninput=dkCheck);
+$('dkBtn').onclick=()=>{
+  const cur=CONSOLES.find(c=>`${c.b} ${c.m}`===S.desk.name);
+  $('dkB').value=brands.indexOf((cur||CONSOLES[0]).b);dkModels();
+  if(cur){$('dkM').value=JSON.parse($('dkM').dataset.ix).indexOf(CONSOLES.indexOf(cur));dkSizes();const si=cur.sizes.indexOf(S.ch.length);if(si>=0)$('dkS').value=si;}
+  $('dkC').value=S.ch.length;$('dkU').value=S.bus.length;$('dkA').value=S.desk.aux;dkCheck();
+  $('dk').showModal();
+};
+$('dkApply').onclick=()=>{const d=dkDesk();S=resize(S,d);res={};log('You',`Console set to ${d.name}: ${d.ch} channels, ${d.bus} buses, ${d.aux} aux sends`);draw();$('dk').close();};
+
 /* recall save / load */
 const rc=$('rc');
 $('recallBtn').onclick=()=>{const {log:_,...d}=S;$('rcText').value=JSON.stringify(d,null,1);$('rcMsg').textContent='';rc.showModal();};
 $('rcCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('rcText').value);$('rcMsg').textContent='Copied.';}catch{$('rcText').select();$('rcMsg').textContent='Copy was blocked here. The text is selected; copy it by hand.';}};
 const load=txt=>{
-  try{const d=JSON.parse(txt);if(!Array.isArray(d.ch)||!Array.isArray(d.bus))throw 0;S={...blank(),...d,log:S.log};res={};fillDatalist();setPt();log('You','Loaded a saved recall');draw();rc.close();}
+  try{const d=JSON.parse(txt);if(!Array.isArray(d.ch)||!Array.isArray(d.bus))throw 0;S={...blank(d.desk||S.desk),...d,log:S.log};if(!d.desk)S=resize(S,{...S.desk,ch:S.ch.length,bus:S.bus.length});res={};fillDatalist();setPt();log('You','Loaded a saved recall');draw();rc.close();}
   catch{$('rcMsg').textContent='That doesn’t look like a recall from this page.';}
 };
 $('rcLoad').onclick=()=>load($('rcText').value);
 $('rcFile').onchange=async e=>{const f=e.target.files[0];if(f)load(await f.text());};
-$('rcReset').onclick=()=>{const l=S.log;S=blank();S.log=l;res={};fillDatalist();setPt();log('You','Cleared the desk to blank channels');draw();rc.close();};
+$('rcReset').onclick=()=>{const l=S.log;S=blank(S.desk);S.log=l;res={};fillDatalist();setPt();log('You','Cleared the desk to blank channels');draw();rc.close();};
 
 /* audio interface metering */
 let ctx,an=[],chans=0,meters=[];
@@ -568,12 +636,13 @@ function tick(){
 }
 
 /* self-checks for the parsers and the judge */
-console.assert(parseRange('1-3, 7 10-8 60').join()==='1,2,3,7,8,9,10','parseRange');
+console.assert(parseRange('1-3, 7 10-8 60',48).join()==='1,2,3,7,8,9,10','parseRange');
 console.assert(parseTracks('X\nTRACK NAME:\tKick In\nfoo\nTRACK NAME:\tSnare \n').join('|')==='Kick In|Snare','parseTracks session info');
 console.assert(parseTracks('A\n\n B \n').join('|')==='A|B','parseTracks lines');
-console.assert(judge({...blank().ch[0],pt:'K',mute:true},null).v==='fail','judge mute');
-console.assert(judge({...blank().ch[0],pt:'K'},{peak:-12,rms:-30,dc:0,hum:0,humHz:60}).v==='ok','judge ok');
+console.assert(judge({...blankCh(0,6),pt:'K',mute:true},null).v==='fail','judge mute');
+console.assert(judge({...blankCh(0,6),pt:'K'},{peak:-12,rms:-30,dc:0,hum:0,humHz:60}).v==='ok','judge ok');
 
+{const t=resize(blank({name:'t',ch:4,bus:2,aux:2}),{name:'t',ch:6,bus:1,aux:3});console.assert(t.ch.length===6&&t.ch[5].n===6&&t.ch[0].aux.length===3&&t.bus.length===1,'resize');}
 const clk=()=>$('clock').textContent=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 setInterval(clk,10000);clk();
 fillDatalist();setPt();draw();drawLog();listDevs();requestAnimationFrame(tick);
