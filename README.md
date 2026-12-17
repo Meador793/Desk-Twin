@@ -1,6 +1,6 @@
 # DeskTwin
 
-A plug-in (VST3, AU, AAX) for analog consoles. Insert it on each track you record from the desk and every copy shares one view of the whole console:
+Free, open-source plug-in (VST3, AU, AAX) for analog consoles. Insert it on each track you record from the desk and every copy shares one view of the whole console:
 
 - **Mixer**: every channel of your console with green/red LED meters, peak hold, clip lamps and the DAW's track names. Tracks you add mid-session appear as soon as DeskTwin is on them.
 - **Signal Flow**: a live map of the setup (sources → console → routing → interface → DAW) and a lane per track that marks where the signal stops or breaks, with what to check.
@@ -27,6 +27,10 @@ cmake --build build --target DeskTwinLink_All
 
 Mac universal: add `-G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`. A console edition preset to one desk: `-DDT_DESK_NAME="Audient ASP8024-HE" -DDT_DESK_CH=48`. `-DDT_SNAPSHOT=ON` adds a self-test that also renders every page to PNG.
 
-Every push to `main` builds the Mac (universal) and Windows zips plus the Audient AAX edition on GitHub Actions and attaches them to the release for the version in `VERSION`.
+Every push to `main` builds the Mac (universal) and Windows zips plus the Audient AAX edition on GitHub Actions and attaches them to the public release for the version in `VERSION`.
 
-Uses JUCE 8 (Starter licence, up to $20k/yr revenue) and the VST3 SDK (MIT).
+## Licence
+
+DeskTwin is free software under the **GNU AGPL-3.0** (see `LICENSE`), matching JUCE's open-source licence. It uses JUCE 8 (AGPLv3), the VST3 SDK (MIT) and the AAX SDK (GPLv3 option, bundled with JUCE).
+
+Contributions welcome: open an issue or a pull request. Support: bencloudsolutions@gmail.com

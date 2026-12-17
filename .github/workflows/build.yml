@@ -55,8 +55,8 @@ jobs:
           name: plugins-${{ matrix.name }}
           path: DeskTwin-*.zip
 
-  # Free Pro Tools edition for the studio's own Audient ASP8024-HE: one universal AAX (Apple Silicon + Intel).
-  # Not sold on the site. Needs PACE signing for regular Pro Tools (see AAX-README.txt).
+  # Pro Tools edition preset to the Audient ASP8024-HE: one universal AAX (Apple Silicon + Intel).
+  # Needs PACE signing for regular Pro Tools (see AAX-README.txt).
   aax-audient:
     runs-on: macos-latest
     steps:
