@@ -143,6 +143,39 @@ int main (int argc, char** argv)
         if (! has ("1176LN is on Ch 5 and Ch 6")) return fail ("setup: one unit on two channels");
         if (is.front().level != 2) return fail ("setup: problems first");
     }
+    {   // In use without names: signal history, desk hiss, and what's set up on the bay.
+        DeskTwin t;
+        t.setBusesLayout ({ { juce::AudioChannelSet::discreteChannels (8) }, { juce::AudioChannelSet::discreteChannels (8) } });
+        t.setSource (DeskTwin::trackSource);
+        t.setDesk ("Test desk", 8);
+        std::vector<float> lv (8, 0.0f); lv[1] = 0.4f; lv[2] = 0.0001f; lv[5] = 0.3f;   // ch 2 playing, ch 3 only hiss, ch 6 playing
+        run (t, lv, 40);
+        if (! chan (t, 2).inUse || ! chan (t, 3).inUse || chan (t, 5).inUse) return fail ("in use from signal and hiss");
+        if (! chan (t, 3).hiss || DeskTwin::judge (chan (t, 3)).title != "Only desk hiss, no source") return fail ("hiss = live path, no source");
+        { DeskTwin::Patch pm; pm.edits[4].gear = { "la2a" }; t.setPatch (pm); }
+        if (! chan (t, 4).inUse) return fail ("in use when set up with gear");
+        lv[1] = 0.0f; run (t, lv, 70);                                        // ch 2 drops out
+        if (! chan (t, 2).inUse || ! DeskTwin::judge (chan (t, 2)).title.contains ("had signal earlier")) return fail ("drop-out keeps the channel in use");
+
+        // Re-patching ch 7 onto input 6 cuts off ch 6, which had signal: flagged with no names at all.
+        auto pm = t.getPatch(); pm.mode = DeskTwin::normalled; pm.edits[7] = { 6, {}, -1 }; t.setPatch (pm);
+        run (t, lv, 2);
+        bool cut = false; for (auto& i : t.checkSetup()) cut |= i.title.contains ("Patching Ch 7 into input 6 breaks Ch 6's normal");
+        if (! cut) return fail ("unnamed channel losing its normal");
+
+        // Wrong jack without names: ch 1 plays, then goes quiet as input 8 comes alive.
+        DeskTwin w;
+        w.setBusesLayout ({ { juce::AudioChannelSet::discreteChannels (8) }, { juce::AudioChannelSet::discreteChannels (8) } });
+        w.setSource (DeskTwin::trackSource);
+        w.setDesk ("Test desk", 8);
+        std::vector<float> a (8, 0.0f); a[0] = 0.3f; a[3] = 0.3f;              // ch 1 and ch 4 playing
+        run (w, a, 40);
+        w.advanceClockForTest (120000); run (w, a, 5);                        // two minutes later, still playing
+        a[0] = 0.0f; a[7] = 0.3f; run (w, a, 70);                             // cable moved from input 1 to input 8
+        bool wrong = false, falseAlarm = false;
+        for (auto& i : w.checkSetup()) { wrong |= i.title.startsWith ("Ch 1 went quiet just as input 8 came alive"); falseAlarm |= i.title.contains ("input 4"); }
+        if (! wrong || falseAlarm) return fail ("wrong jack from timing, no names");
+    }
     {   // Interface mode without a host sample rate yet: no crash, a status line.
         DeskTwin t; t.tickForTest();
         if (t.getInputStatus().isEmpty() || t.getSource() != DeskTwin::interfaceSource) return fail ("interface status");

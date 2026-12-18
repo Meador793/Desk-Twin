@@ -30,7 +30,13 @@ DeskTwin::Verdict DeskTwin::judge (const Strip& s)
     Verdict v;
     auto set = [&v] (int lvl, int node, juce::String t, juce::String h) { if (lvl > v.level) { v.level = lvl; v.node = node; v.title = t; v.hint = h; } };
     if (! s.connected) return v;
-    if (s.peak3 < -60.0f)
+    if (s.hiss)
+        set (1, 0, "Only desk hiss, no source",
+             "The path to the interface works: its noise floor arrives. Nothing is playing into it: check the source is playing, the mic cable, and 48V for a condenser.");
+    else if (s.peak3 < -60.0f && s.hadSignal)
+        set (2, 3, "No signal reaching the interface (it had signal earlier)",
+             "Something changed since it last had signal: a cable pulled or re-patched, a mute, a fader down, or the source stopped. Check what was touched last.");
+    else if (s.peak3 < -60.0f)
         set (2, 3, "No signal reaching the interface",
              "Walk the chain: source playing and cable seated, 48V if it's a condenser, preamp gain up, channel not muted and fader up, "
              "direct or bus out patched to the right interface input, and that input not muted or padded.");
@@ -253,6 +259,7 @@ void DeskTwin::setSource (int s)
     numInputs = 0;
     if (s == trackSource) closeInterface();
     for (auto& m : meters) m.seen = false;
+    chHeard.fill (false);
 }
 
 juce::String DeskTwin::getInputStatus() const
@@ -284,6 +291,7 @@ void DeskTwin::setChannelName (int ch, const juce::String& n)
 void DeskTwin::setDesk (const juce::String& name, int channels)
 {
     desk = { name, juce::jlimit (1, maxInputs, channels), juce::Time::currentTimeMillis() };
+    chHeard.fill (false);
     buildMixer();
 }
 
@@ -339,7 +347,10 @@ void DeskTwin::measure()
 void DeskTwin::buildMixer()
 {
     const int n = desk.isSet() ? desk.ch : 0, chans = numInputs.load();
-    const auto now = juce::Time::getMillisecondCounter();
+    const auto now = nowMs();
+    // An input reached by another channel's patch cable can't tell us about the channel normalled to it.
+    std::map<int, int> cabledTo;   // input -> channel patched into it by hand
+    for (auto& [ch, e] : patch.edits) if (e.input > 0 && ch <= n) cabledTo[e.input] = ch;
     mixer.assign ((size_t) n, Strip());
     for (int ch = 1; ch <= n; ++ch)
     {
@@ -348,6 +359,8 @@ void DeskTwin::buildMixer()
         s.input = patchFor (patch, ch).input;
         s.name = getChannelName (ch);
         s.connected = s.input >= 1 && s.input <= chans;
+        const auto it = cabledTo.find (s.input);
+        const bool own = it == cabledTo.end() || it->second == ch;
         if (s.connected)
         {
             const auto& m = meters[(size_t) s.input - 1];
@@ -356,10 +369,20 @@ void DeskTwin::buildMixer()
             float meanPow = 0.0f; for (float v : m.powHist) meanPow += v;
             s.rms3 = toDb (std::sqrt (meanPow / (float) m.powHist.size()));
             s.dc = m.dc; s.hum = m.hum; s.humHz = m.humHz;
-            s.clip = now - m.clipAt < 1500;
-            s.inUse = m.seen || s.name.isNotEmpty();
+            s.clip = juce::Time::getMillisecondCounter() - m.clipAt < 1500;
+            if (own && s.peak3 > -60.0f)
+            {
+                if (! chHeard[(size_t) ch]) chFirstAt[(size_t) ch] = now;
+                chHeard[(size_t) ch] = true; chLastAt[(size_t) ch] = now;
+            }
+            // Desk hiss: a live channel path leaves a noise floor well above a converter's idle input,
+            // even with nothing playing. shortcut: fixed -96..-60 dBFS window, tune per interface if needed.
+            s.hiss = own && s.peak3 <= -60.0f && s.rms3 > -96.0f;
         }
-        else s.inUse = s.name.isNotEmpty();
+        s.hadSignal = chHeard[(size_t) ch];
+        const auto e = patch.edits.find (ch);
+        const bool setUp = e != patch.edits.end() && (e->second.input > 0 || e->second.jack.isNotEmpty() || ! e->second.gear.isEmpty());
+        s.inUse = s.hadSignal || s.hiss || setUp || s.name.isNotEmpty();
     }
 }
 
@@ -388,8 +411,7 @@ std::vector<DeskTwin::Issue> DeskTwin::checkSetup() const
 
     // 1. Two channels into one input. A patch cable takes over a normalled input, so that's only a problem
     //    when two cables go into one jack, there's no bay to re-patch with, or the channel losing its normal is in use.
-    // Signal on a shared input can't be told apart, so a channel counts as used here when it has a name.
-    auto inUse = [this] (int ch) { return getChannelName (ch).isNotEmpty(); };
+    auto inUse = [this] (int ch) { return ch >= 1 && ch <= (int) mixer.size() && mixer[(size_t) ch - 1].inUse; };
     for (auto& [in, chans] : byInput)
     {
         if (chans.size() < 2) continue;
@@ -446,30 +468,48 @@ std::vector<DeskTwin::Issue> DeskTwin::checkSetup() const
         for (int in = 1; in <= inputs; ++in)
         {
             if (inputPeak3 (in) <= -50.0f) continue;
-            bool named = false;
+            bool accounted = false;
             if (auto it = byInput.find (in); it != byInput.end())
-                for (int c : it->second)   // a named channel, or one cabled here on purpose, accounts for the signal
+                for (int c : it->second)   // a channel cabled here, named, or set up by you accounts for the signal
                 {
                     const auto e = patch.edits.find (c);
-                    named |= getChannelName (c).isNotEmpty() || (e != patch.edits.end() && e->second.input == in);
+                    accounted |= getChannelName (c).isNotEmpty() || (e != patch.edits.end() && ! e->second.isEmpty());
                 }
-            if (named) continue;
+            if (accounted) continue;
+            // Whether it is a wrong jack is decided below, by timing.
             const int layoutCh = in - patch.firstInput + 1;   // a half-normal still splits its channel here: expected
             if (layoutCh >= 1 && layoutCh <= desk.ch && byInput.count (in) == 0 && patchFor (patch, layoutCh).normal == halfNormalled) continue;
             orphans.push_back (in);
         }
-        for (auto& st : mixer) if (st.connected && st.name.isNotEmpty() && st.peak3 < -60.0f) silent.push_back (st.ch);
+        // Silent channels in use (hiss means their own path works, so they aren't the wrong-jack case).
+        for (auto& st : mixer) if (st.connected && st.inUse && ! st.hiss && st.peak3 < -60.0f) silent.push_back (st.ch);
         for (int in : orphans)
         {
             Issue i; i.inputs = { in };
-            if (! silent.empty())
+            // When the input's own channel came alive (0 = no channel of ours heard there).
+            juce::uint32 startAt = 0;
+            if (auto it = byInput.find (in); it != byInput.end())
+                for (int c : it->second) if (chHeard[(size_t) c]) startAt = startAt == 0 ? chFirstAt[(size_t) c] : juce::jmin (startAt, chFirstAt[(size_t) c]);
+            // A wrong jack looks like: one channel goes quiet as another input comes alive (within 20 s),
+            // or a channel set up but never heard while signal sits on an unused input.
+            std::vector<int> fits;
+            for (int c : silent)
             {
-                // Pair with the silent channel whose input is nearest: the likeliest wrong jack.
-                auto best = std::min_element (silent.begin(), silent.end(), [&] (int a, int b)
-                    { return std::abs (patchFor (patch, a).input - in) < std::abs (patchFor (patch, b).input - in); });
-                const int ch = *best; silent.erase (best);
+                const auto last = chHeard[(size_t) c] ? chLastAt[(size_t) c] : 0u;
+                const bool together = last != 0 && startAt != 0 && (last > startAt ? last - startAt : startAt - last) < 20000;
+                const bool neverHeard = last == 0 && startAt == 0;   // set up, never heard; input alive with no channel of ours
+                if (together || neverHeard || (last == 0 && startAt != 0 && getChannelName (c).isNotEmpty())) fits.push_back (c);
+            }
+            if (! fits.empty())
+            {
+                // Pair with the fitting silent channel whose input is nearest: the likeliest wrong jack.
+                auto key = [&] (int c) { return std::make_pair (std::abs (patchFor (patch, c).input - in), getChannelName (c).isEmpty()); };
+                auto best = std::min_element (fits.begin(), fits.end(), [&] (int a, int b) { return key (a) < key (b); });   // ties: named first
+                const int ch = *best; silent.erase (std::find (silent.begin(), silent.end(), ch));
                 i.level = 2; i.channels = { ch };
-                i.title = chName (ch) + " is silent, but input " + juce::String (in) + " has signal and none of your named channels is patched to it.";
+                i.title = chHeard[(size_t) ch] && startAt != 0
+                    ? chName (ch) + " went quiet just as input " + juce::String (in) + " came alive."
+                    : chName (ch) + " is silent, but input " + juce::String (in) + " has signal from a channel you aren't using.";
                 i.fix = "Likely a cable in the wrong jack: move it to input " + juce::String (patchFor (patch, ch).input) + ", or if " + chName (ch)
                         + " really goes to input " + juce::String (in) + ", drag its cable to " + juce::String (in) + " on the bay.";
             }

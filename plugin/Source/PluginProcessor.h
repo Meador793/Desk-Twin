@@ -20,7 +20,9 @@ public:
         float peak = -120.0f, peak3 = -120.0f, rms3 = -120.0f, dc = 0.0f, hum = 0.0f; int humHz = 0;
         bool clip = false;
         bool connected = false;   // its interface input exists in the current source
-        bool inUse = false;       // named, or has had signal this session (so channels added mid-session appear)
+        bool inUse = false;       // see buildMixer(): signal heard, desk hiss, set up on the bay or with gear, or named
+        bool hadSignal = false;   // had real signal earlier this session (so going quiet is a drop-out)
+        bool hiss = false;        // only desk/preamp noise arrives: the path is live, nothing is playing
     };
     struct Verdict { int level = 0; int node = -1; juce::String title, hint; }; // level 0 ok, 1 check, 2 problem
     static const juce::StringArray& flowNodes();
@@ -97,6 +99,7 @@ public:
     // Exposed for the self-test.
     static float toDb (float g) { return g > 0.0f ? juce::Decibels::gainToDecibels (g, -120.0f) : -120.0f; }
     void tickForTest() { timerCallback(); }
+    void advanceClockForTest (juce::uint32 ms) { clockOffset += ms; }
 
 private:
     void timerCallback() override;
@@ -131,6 +134,10 @@ private:
     Desk desk;
     Patch patch;
     std::map<int, juce::String> names;
+    std::array<bool, maxInputs + 1> chHeard {};   // per console channel: had signal while its input was its own
+    std::array<juce::uint32, maxInputs + 1> chFirstAt {}, chLastAt {};   // when it first / last had signal (ms)
+    juce::uint32 clockOffset = 0;
+    juce::uint32 nowMs() const { return juce::Time::getMillisecondCounter() + clockOffset; }
     std::vector<Strip> mixer;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeskTwin)
