@@ -32,13 +32,51 @@ private:
 class FlowView final : public juce::Component
 {
 public:
-    void setData (const std::vector<DeskTwin::Strip>&, const juce::String& deskName);
+    void setData (const std::vector<DeskTwin::Strip>&, const juce::String& deskName, const DeskTwin::Patch&);
     void paint (juce::Graphics&) override;
-    static constexpr int mapH = 150, laneH = 92;
+    static constexpr int mapH = 150, laneH = 106;
 
 private:
     std::vector<DeskTwin::Strip> strips;
     juce::String desk;
+    DeskTwin::Patch patch;
+};
+
+// Patch bay page: four quick-setup choices fill every channel; the list below shows each channel's
+// patch point and interface input, and any cell can be typed over for channels wired differently.
+class PatchBayPage final : public juce::Component
+{
+public:
+    explicit PatchBayPage (DeskTwin&);
+    void refresh();                 // call from the editor timer: follows changes made in other copies
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    static constexpr int rowH = 30, setupH = 92;
+
+private:
+    struct Row final : public juce::Component
+    {
+        int ch = 0;
+        juce::Label chLabel, track;
+        juce::TextEditor jack, input;
+        juce::ComboBox normal;
+        void resized() override;
+    };
+    void rebuildRows();
+    void loadFromPatch();
+    void commit();                  // UI -> processor (shared with every copy)
+
+    DeskTwin& proc;
+    juce::ComboBox mode, perRow;
+    juce::Slider firstRow { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft },
+                 firstInput { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
+    juce::TextButton clearEdits { "CLEAR CHANGES" };
+    juce::Viewport view;
+    juce::Component list;
+    std::vector<std::unique_ptr<Row>> rows;
+    juce::int64 shownRev = -1;
+    int shownChannels = -1;
+    bool loading = false;
 };
 
 class DeskTwinEditor final : public juce::AudioProcessorEditor, private juce::Timer
@@ -50,7 +88,7 @@ public:
     void resized() override;
 
     static juce::Colour meterColour (bool clipping); // red while a clip is held, green otherwise
-    enum Page { mixerPage, flowPage, trackPage, consolePage };
+    enum Page { mixerPage, flowPage, trackPage, consolePage, patchPage };
     void showPage (Page);
     Page currentPage() const { return page; }
     MixerStrips& getStrips() { return strips; }
@@ -66,10 +104,12 @@ private:
 
     DeskTwin& proc;
     DeskTwinLook look;
-    juce::TextButton tabs[4] { juce::TextButton ("MIXER"), juce::TextButton ("SIGNAL FLOW"), juce::TextButton ("THIS TRACK"), juce::TextButton ("CONSOLE") };
+    static constexpr int numTabs = 5;
+    juce::TextButton tabs[numTabs] { juce::TextButton ("MIXER"), juce::TextButton ("SIGNAL FLOW"), juce::TextButton ("THIS TRACK"), juce::TextButton ("CONSOLE"), juce::TextButton ("PATCH BAY") };
     juce::Viewport mixView, flowViewport;
     MixerStrips strips;
     FlowView flow;
+    PatchBayPage patchBay { proc };
     juce::Slider channel { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
     juce::SliderParameterAttachment attach;
     juce::TextEditor manualName;

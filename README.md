@@ -4,6 +4,8 @@
 
 ![DeskTwin signal flow troubleshooting page: the setup from sources to console to routing to interface to DAW, with a lane per track marking where the signal stops](docs/images/flow.jpg)
 
+![DeskTwin patch bay page: four quick-setup choices fill in every channel's patch point and interface input, with any channel editable](docs/images/patch.jpg)
+
 | This Track | Console |
 |---|---|
 | ![This Track page](docs/images/track.jpg) | ![Console picker](docs/images/console.jpg) |
@@ -14,6 +16,7 @@ Free, open-source plug-in (VST3, AU, AAX) for analog consoles. Insert it on each
 
 - **Mixer**: every channel of your console with green/red LED meters, peak hold, clip lamps and the DAW's track names. Tracks you add mid-session appear as soon as DeskTwin is on them.
 - **Signal Flow**: a live map of the setup (sources → console → routing → interface → DAW) and a lane per track that marks where the signal stops or breaks, with what to check.
+- **Patch Bay**: map your patch bay with four choices (wired direct or normalled / half-normalled / not normalled, jacks per row, the row channel 1 is on, the interface input it feeds). Every channel fills in; type over any channel wired differently. Signal Flow then names the exact jack and interface input to check. Saved with the session and shared by every copy.
 - **This Track**: which desk channel the track comes from (Auto or 1–128), a big meter, and a name box for DAWs that don't pass track names (Studio One).
 - **Console**: choose from 36 analog consoles over 12 channels (SSL, AMS Neve, API, Audient, Rupert Neve Designs, Harrison, Trident, Toft, Soundcraft, Allen & Heath, Mackie, Yamaha, Behringer) or any channel count. Nothing is assumed until you pick.
 

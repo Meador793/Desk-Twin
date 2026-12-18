@@ -46,6 +46,81 @@ DeskTwin::Verdict DeskTwin::judge (const Strip& s)
     return v;
 }
 
+// ---------- patch bay map ----------
+juce::String DeskTwin::Patch::toText() const
+{
+    juce::String t = "p1|" + juce::String (mode) + "|" + juce::String (perRow) + "|" + juce::String (firstRow) + "|" + juce::String (firstInput);
+    for (auto& [ch, e] : edits)
+        t << ";" << ch << "~" << e.input << "~" << e.normal << "~" << e.jack.removeCharacters (";~|").substring (0, 24);
+    return t;
+}
+
+DeskTwin::Patch DeskTwin::Patch::fromText (const juce::String& text)
+{
+    Patch p;
+    const auto parts = juce::StringArray::fromTokens (text, ";", "");
+    const auto head = juce::StringArray::fromTokens (parts[0], "|", "");
+    if (head[0] != "p1" || head.size() < 5) return p;
+    p.mode = juce::jlimit ((int) noBay, (int) notNormalled, head[1].getIntValue());
+    p.perRow = juce::jlimit (1, 128, head[2].getIntValue());
+    p.firstRow = juce::jlimit (1, 99, head[3].getIntValue());
+    p.firstInput = juce::jlimit (1, 128, head[4].getIntValue());
+    for (int i = 1; i < parts.size(); ++i)
+    {
+        auto f = juce::StringArray::fromTokens (parts[i], "~", "");
+        const int ch = f[0].getIntValue();
+        if (ch < 1 || ch > 128 || f.size() < 3) continue;
+        PatchEdit e { juce::jlimit (0, 128, f[1].getIntValue()), f[3].substring (0, 24), juce::jlimit (-1, (int) notNormalled, f[2].getIntValue()) };
+        if (e.input > 0 || e.jack.isNotEmpty() || e.normal >= 0) p.edits[ch] = e;
+    }
+    return p;
+}
+
+DeskTwin::PatchPoint DeskTwin::patchFor (const Patch& p, int ch)
+{
+    PatchPoint pt;
+    pt.input = juce::jlimit (1, 999, p.firstInput + ch - 1);
+    pt.normal = p.mode;
+    if (p.mode != noBay)
+        pt.jack = "Row " + juce::String (p.firstRow + (ch - 1) / p.perRow) + ", jack " + juce::String ((ch - 1) % p.perRow + 1);
+    if (auto it = p.edits.find (ch); it != p.edits.end())
+    {
+        if (it->second.input > 0) pt.input = it->second.input;
+        if (it->second.normal >= 0) pt.normal = it->second.normal;
+        if (it->second.jack.isNotEmpty()) pt.jack = it->second.jack;
+    }
+    if (pt.normal == noBay) pt.jack = {};
+    return pt;
+}
+
+juce::String DeskTwin::normalName (int n)
+{
+    return n == normalled ? "Normalled" : n == halfNormalled ? "Half-normalled" : n == notNormalled ? "Not normalled" : "No patch bay";
+}
+
+juce::String DeskTwin::patchAdvice (const Verdict& v, const PatchPoint& pt)
+{
+    if (v.level == 0 || v.node != 3) return {};
+    const juce::String in = "interface input " + juce::String (pt.input);
+    if (pt.normal == noBay) return "This channel goes straight to " + in + ": set this track's input to it.";
+    const juce::String where = "Patch bay " + pt.jack + " feeds " + in + " (" + normalName (pt.normal).toLowerCase() + ").";
+    if (! v.title.startsWith ("No signal")) return where;
+    if (pt.normal == normalled)     return where + " A cable in either jack there breaks the normal: pull it or follow it. Then check the track's input is " + in + ".";
+    if (pt.normal == halfNormalled) return where + " A cable in the bottom jack breaks the normal (one in the top jack doesn't): pull it or follow it. Then check the track's input is " + in + ".";
+    return where + " Not normalled, so it needs a patch cable from top to bottom: check one is in and seated. Then check the track's input is " + in + ".";
+}
+
+void DeskTwin::setPatch (Patch p)
+{
+    p.rev = juce::jmax (juce::Time::currentTimeMillis(), patch.rev + 1);
+    patch = std::move (p);
+}
+
+void DeskTwin::adoptPatch (const juce::var& rev, const juce::var& text)
+{
+    if (text.isString() && (juce::int64) rev > patch.rev) { patch = Patch::fromText (text.toString()); patch.rev = (juce::int64) rev; }
+}
+
 DeskTwin::DeskTwin()
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
                                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
@@ -131,7 +206,8 @@ void DeskTwin::adoptDesk (const juce::var& d)
     if (rev > desk.rev && (int) d["ch"] > 0) desk = { d["name"].toString(), juce::jlimit (1, 128, (int) d["ch"]), rev };
 }
 
-juce::String DeskTwin::makeReport (const juce::String& id, const juce::String& name, int wantCh, const Strip& s, const Desk& d, bool bye)
+juce::String DeskTwin::makeReport (const juce::String& id, const juce::String& name, int wantCh, const Strip& s, const Desk& d, bool bye,
+                                   const Patch* patch, bool withPatch)
 {
     auto* o = new juce::DynamicObject();
     o->setProperty ("v", 2);
@@ -149,6 +225,11 @@ juce::String DeskTwin::makeReport (const juce::String& id, const juce::String& n
     auto* dk = new juce::DynamicObject();
     dk->setProperty ("name", d.name); dk->setProperty ("ch", d.ch); dk->setProperty ("rev", d.rev);
     o->setProperty ("desk", juce::var (dk));
+    if (patch != nullptr)
+    {
+        o->setProperty ("prev", patch->rev);
+        if (withPatch) o->setProperty ("patch", patch->toText()); // only when the hub has an older map
+    }
     return juce::JSON::toString (juce::var (o), true);
 }
 
@@ -220,6 +301,8 @@ void DeskTwin::hubIngest (const juce::String& peerId, const juce::var& m)
     if (pr.s.peak > -0.5f) pr.clipAt = pr.seen;
     hubAssign (pr, peerId);
     adoptDesk (m["desk"]);
+    adoptPatch (m["prev"], m["patch"]);
+    pr.patchRev = juce::jmax ((juce::int64) m["prev"], pr.patchRev);
 }
 
 void DeskTwin::hubBuildMixer()
@@ -236,7 +319,7 @@ void DeskTwin::hubBuildMixer()
     std::sort (mixer.begin(), mixer.end(), [] (const Strip& a, const Strip& b) { return a.ch < b.ch; });
 }
 
-juce::String DeskTwin::mixerJson() const
+juce::String DeskTwin::mixerJson (juce::int64 peerPatchRev) const
 {
     juce::Array<juce::var> m;
     for (auto& s : mixer)
@@ -246,6 +329,8 @@ juce::String DeskTwin::mixerJson() const
     auto* dk = new juce::DynamicObject();
     dk->setProperty ("name", desk.name); dk->setProperty ("ch", desk.ch); dk->setProperty ("rev", desk.rev);
     o->setProperty ("desk", juce::var (dk));
+    o->setProperty ("prev", patch.rev);
+    if (peerPatchRev < patch.rev) o->setProperty ("patch", patch.toText()); // that copy has an older map
     return juce::JSON::toString (juce::var (o), true);
 }
 
@@ -253,12 +338,12 @@ void DeskTwin::timerCallback()
 {
     measure();
     const auto now = juce::Time::getMillisecondCounter();
-    const auto report = makeReport (id, getTrackName(), deskChannel->get(), mine, desk, false);
+    const auto report = makeReport (id, getTrackName(), deskChannel->get(), mine, desk, false, &patch, ! isHub() && patch.rev > hubPatchRev);
 
     if (isHub())
     {
         hubIngest (id, juce::JSON::parse (report));
-        static thread_local char buf[4096];
+        static thread_local char buf[16384];
         juce::String ip; int fromPort = 0;
         while (hubSocket->waitUntilReady (true, 0) == 1)
         {
@@ -274,7 +359,8 @@ void DeskTwin::timerCallback()
             {
                 pr.lastFull = now;
                 hubBuildMixer();
-                const auto out = mixerJson();
+                const auto out = mixerJson (pr.patchRev);
+                pr.patchRev = juce::jmax (pr.patchRev, patch.rev); // sent; resent only if it changes again
                 hubSocket->write (ip, fromPort, out.toRawUTF8(), (int) out.getNumBytesAsUTF8());
             }
         }
@@ -304,6 +390,8 @@ void DeskTwin::timerCallback()
                 }
             mixer = std::move (mix);
             adoptDesk (v["desk"]);
+            adoptPatch (v["prev"], v["patch"]);
+            hubPatchRev = (juce::int64) v["prev"];
         }
     }
     // Hub gone (its track was deleted or the session closed): take over.
@@ -318,6 +406,8 @@ void DeskTwin::getStateInformation (juce::MemoryBlock& dest)
     t.setProperty ("deskName", desk.name, nullptr);
     t.setProperty ("deskCh", desk.ch, nullptr);
     t.setProperty ("deskRev", desk.rev, nullptr);
+    t.setProperty ("patch", patch.toText(), nullptr);
+    t.setProperty ("patchRev", patch.rev, nullptr);
     copyXmlToBinary (*t.createXml(), dest);
 }
 
@@ -330,6 +420,7 @@ void DeskTwin::setStateInformation (const void* data, int size)
         setManualName (t.getProperty ("name", "").toString());
         if ((int) t.getProperty ("deskCh", 0) > 0)
             desk = { t.getProperty ("deskName", "").toString(), (int) t.getProperty ("deskCh"), (juce::int64) t.getProperty ("deskRev", 0) };
+        if (t.hasProperty ("patch")) { patch = Patch::fromText (t.getProperty ("patch").toString()); patch.rev = (juce::int64) t.getProperty ("patchRev", 0); }
     }
 }
 

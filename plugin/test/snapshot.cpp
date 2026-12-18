@@ -39,6 +39,26 @@ int main (int argc, char** argv)
     if (judgeAt (-20, -40, 0, 0.8f).node != 0 || judgeAt (-20, -20, 0.05f).title != "DC offset") return fail ("hum / dc");
     if (DeskTwinEditor::meterColour (true).getRed() < 200 || DeskTwinEditor::meterColour (false).getGreen() < 200) return fail ("red/green");
 
+    {   // Patch bay map: layout fills every channel, edits override, text round trip, advice.
+        DeskTwin::Patch pm; pm.mode = DeskTwin::normalled; pm.perRow = 24; pm.firstRow = 3; pm.firstInput = 9;
+        auto p1 = DeskTwin::patchFor (pm, 1), p30 = DeskTwin::patchFor (pm, 30);
+        if (p1.jack != "Row 3, jack 1" || p1.input != 9 || p30.jack != "Row 4, jack 6" || p30.input != 38) return fail ("patch layout");
+        pm.edits[5] = { 40, "Row 9, jack 2", DeskTwin::halfNormalled };
+        pm.edits[6] = { 0, "Bad;~|chars", -1 };
+        const auto back = DeskTwin::Patch::fromText (pm.toText());
+        const auto p5 = DeskTwin::patchFor (back, 5);
+        if (p5.input != 40 || p5.jack != "Row 9, jack 2" || p5.normal != DeskTwin::halfNormalled) return fail ("patch edit round trip");
+        if (DeskTwin::patchFor (back, 6).jack != "Badchars" || back.firstRow != 3 || back.firstInput != 9) return fail ("patch text sanitised");
+        if (DeskTwin::Patch::fromText ("garbage").mode != DeskTwin::noBay) return fail ("bad patch text ignored");
+        DeskTwin::Strip dead; dead.peak3 = -90.0f;
+        const auto adv = DeskTwin::patchAdvice (DeskTwin::judge (dead), p5);
+        if (! adv.contains ("Row 9, jack 2") || ! adv.contains ("interface input 40") || ! adv.contains ("bottom jack")) return fail ("patch advice");
+        DeskTwin::Strip fine; fine.peak3 = -12.0f;
+        if (DeskTwin::patchAdvice (DeskTwin::judge (fine), p5).isNotEmpty()) return fail ("no advice when fine");
+        DeskTwin::PatchPoint direct; direct.input = 4;
+        if (! DeskTwin::patchAdvice (DeskTwin::judge (dead), direct).contains ("straight to interface input 4")) return fail ("no-bay advice");
+    }
+
     {   // Names, partial updates and saved state.
         DeskTwin t;
         t.setManualName ("Typed");
@@ -47,9 +67,11 @@ int main (int argc, char** argv)
         juce::AudioProcessor::TrackProperties b; b.colourARGB = 0xff00ff00; t.updateTrackProperties (b);
         if (t.getTrackName() != "Kick In") return fail ("partial update kept name");
         *t.deskChannel = 7; t.setDesk ("API 2448", 32);
+        { DeskTwin::Patch pm; pm.mode = DeskTwin::halfNormalled; pm.edits[3] = { 17, {}, -1 }; t.setPatch (pm); }
         juce::MemoryBlock mb; t.getStateInformation (mb);
         DeskTwin u; u.setStateInformation (mb.getData(), (int) mb.getSize());
         if (u.deskChannel->get() != 7 || u.getManualName() != "Typed" || u.getDesk().ch != 32 || u.getDesk().name != "API 2448") return fail ("state round trip");
+        if (u.getPatch().mode != DeskTwin::halfNormalled || DeskTwin::patchFor (u.getPatch(), 3).input != 17 || u.getPatch().rev != t.getPatch().rev) return fail ("patch saved with session");
     }
     pump (2500); // let the copies above time out of any hub
 
@@ -61,6 +83,14 @@ int main (int argc, char** argv)
         for (int k = 0; k < 15; ++k) { feed (*a, 0.3f); feed (b, 0.5f); pump (50); }
         if (a->getMixer().size() != 2 || b.getMixer().size() != 2) return fail ("both copies see both tracks");
         if (a->getDesk().name != "Trident Series 88" || a->getDesk().ch != 24) return fail ("console shared to hub");
+        {   // Patch map typed in one copy reaches the other, in both directions.
+            DeskTwin::Patch pm; pm.mode = DeskTwin::normalled; pm.firstInput = 5; b.setPatch (pm);
+            for (int k = 0; k < 10; ++k) { feed (*a, 0.3f); feed (b, 0.5f); pump (50); }
+            if (a->getPatch().mode != DeskTwin::normalled || a->getPatch().firstInput != 5) return fail ("patch shared to hub");
+            auto pa = a->getPatch(); pa.edits[2] = { 0, "Row 7, jack 1", -1 }; a->setPatch (pa);
+            for (int k = 0; k < 10; ++k) { feed (*a, 0.3f); feed (b, 0.5f); pump (50); }
+            if (DeskTwin::patchFor (b.getPatch(), 2).jack != "Row 7, jack 1") return fail ("patch shared from hub");
+        }
         int mineCount = 0; for (auto& s : b.getMixer()) mineCount += s.mine ? 1 : 0;
         if (mineCount != 1) return fail ("own strip flagged");
         a.reset();
@@ -82,6 +112,12 @@ int main (int argc, char** argv)
         procs.push_back (std::move (p));
     }
     procs[0]->setDesk ("Audient ASP8024-HE", 16);
+    {
+        DeskTwin::Patch pm; pm.mode = DeskTwin::normalled; pm.perRow = 24; pm.firstRow = 1; pm.firstInput = 1;
+        pm.edits[4] = { 0, {}, DeskTwin::notNormalled };   // Snare Btm: always patched
+        pm.edits[10] = { 18, "Row 3, jack 2", -1 };        // Gtr 1 re-patched to input 18
+        procs[0]->setPatch (pm);
+    }
     for (int k = 0; k < 70; ++k) { for (size_t i = 0; i < procs.size(); ++i) feed (*procs[i], tracks[i].second); pump (50); }
 
     auto& me = *procs[2];
@@ -98,6 +134,7 @@ int main (int argc, char** argv)
         e->showPage (DeskTwinEditor::flowPage); pump (100); save (*ed, pre + "-flow.png");
         e->showPage (DeskTwinEditor::trackPage); pump (100); save (*ed, pre + "-track.png");
         e->showPage (DeskTwinEditor::consolePage); pump (100); save (*ed, pre + "-console.png");
+        e->showPage (DeskTwinEditor::patchPage); pump (100); save (*ed, pre + "-patch.png");
     }
     std::puts ("plugin self-test passed");
     return 0;

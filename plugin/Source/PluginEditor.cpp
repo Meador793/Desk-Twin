@@ -176,9 +176,10 @@ void MixerStrips::paint (juce::Graphics& g)
 }
 
 // ---------- signal-flow page ----------
-void FlowView::setData (const std::vector<DeskTwin::Strip>& mix, const juce::String& deskName)
+void FlowView::setData (const std::vector<DeskTwin::Strip>& mix, const juce::String& deskName, const DeskTwin::Patch& p)
 {
     strips = mix;
+    patch = p;
     std::stable_sort (strips.begin(), strips.end(), [] (const DeskTwin::Strip& a, const DeskTwin::Strip& b)
                       { return DeskTwin::judge (a).level > DeskTwin::judge (b).level; });
     desk = deskName;
@@ -279,8 +280,11 @@ void FlowView::paint (juce::Graphics& g)
         if (v.level > 0)
         {
             g.setColour (v.level == 2 ? juce::Colour (0xffffc9ca) : juce::Colour (0xfff5dc8e));
-            g.drawFittedText ((dead ? "Signal stops at " : "At ") + nodes[v.node].toLowerCase() + ": " + v.title + ". " + v.hint,
-                              in.toNearestInt(), juce::Justification::topLeft, 2, 0.9f);
+            // With a patch bay map, name the exact patch point and input instead of the general walk-through.
+            const auto advice = DeskTwin::patchAdvice (v, DeskTwin::patchFor (patch, s.ch));
+            g.drawFittedText ((dead ? "Signal stops at " : "At ") + nodes[v.node].toLowerCase() + ": " + v.title + ". "
+                                  + (advice.isNotEmpty() && dead ? advice : v.hint + (advice.isNotEmpty() ? " " + advice : juce::String())),
+                              in.toNearestInt(), juce::Justification::topLeft, 3, 0.9f);
         }
         else
         {
@@ -290,6 +294,179 @@ void FlowView::paint (juce::Graphics& g)
     }
 }
 
+// ---------- patch bay page ----------
+namespace
+{
+    void styleEditor (juce::TextEditor& t)
+    {
+        t.setFont (juce::FontOptions (13.5f));
+        t.setColour (juce::TextEditor::backgroundColourId, lcd);
+        t.setColour (juce::TextEditor::textColourId, lcdText);
+        t.setColour (juce::TextEditor::outlineColourId, lcdText.withAlpha (0.25f));
+        t.setColour (juce::TextEditor::focusedOutlineColourId, amber);
+        t.setSelectAllWhenFocused (true);
+    }
+    const int perRowChoices[] { 12, 16, 24, 32, 48, 96 };
+}
+
+PatchBayPage::PatchBayPage (DeskTwin& p) : proc (p)
+{
+    mode.addItemList ({ "No patch bay: desk goes straight to the interface", "Patch bay, normalled", "Patch bay, half-normalled", "Patch bay, not normalled (always patched)" }, 1);
+    for (int n : perRowChoices) perRow.addItem (juce::String (n) + " jacks per row", n);
+    for (auto* sl : { &firstRow, &firstInput })
+    {
+        sl->setRange (1, sl == &firstRow ? 99 : 128, 1);
+        sl->setColour (juce::Slider::textBoxTextColourId, ink);
+        sl->onValueChange = [this] { commit(); };
+    }
+    mode.onChange = [this] { commit(); };
+    perRow.onChange = [this] { commit(); };
+    clearEdits.onClick = [this]
+    {
+        auto pt = proc.getPatch(); pt.edits.clear(); proc.setPatch (pt);
+        shownRev = -1; refresh();
+    };
+    for (juce::Component* c : { (juce::Component*) &mode, (juce::Component*) &perRow, (juce::Component*) &firstRow, (juce::Component*) &firstInput, (juce::Component*) &clearEdits })
+        addAndMakeVisible (c);
+    view.setViewedComponent (&list, false);
+    view.setScrollBarsShown (true, false);
+    view.setScrollBarThickness (8);
+    addAndMakeVisible (view);
+    refresh();
+}
+
+void PatchBayPage::rebuildRows()
+{
+    const int n = proc.getDesk().isSet() ? proc.getDesk().ch : 24;
+    shownChannels = n;
+    rows.clear();
+    for (int ch = 1; ch <= n; ++ch)
+    {
+        auto r = std::make_unique<Row>();
+        r->ch = ch;
+        r->chLabel.setText ("Ch " + juce::String (ch), juce::dontSendNotification);
+        r->chLabel.setColour (juce::Label::textColourId, ink);
+        r->chLabel.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        r->track.setColour (juce::Label::textColourId, dim);
+        r->track.setFont (juce::FontOptions (13.0f));
+        styleEditor (r->jack); styleEditor (r->input);
+        r->input.setInputRestrictions (3, "0123456789");
+        r->jack.setInputRestrictions (24);
+        r->normal.addItemList ({ "Same as setup", "No patch bay", "Normalled", "Half-normalled", "Not normalled" }, 1);
+        r->jack.onTextChange = [this] { commit(); };
+        r->input.onTextChange = [this] { commit(); };
+        r->normal.onChange = [this] { commit(); };
+        for (juce::Component* c : { (juce::Component*) &r->chLabel, (juce::Component*) &r->track, (juce::Component*) &r->jack, (juce::Component*) &r->input, (juce::Component*) &r->normal })
+            r->addAndMakeVisible (c);
+        list.addAndMakeVisible (*r);
+        rows.push_back (std::move (r));
+    }
+    resized();
+}
+
+void PatchBayPage::loadFromPatch()
+{
+    const juce::ScopedValueSetter<bool> busy (loading, true);
+    const auto& pt = proc.getPatch();
+    mode.setSelectedId (pt.mode + 1, juce::dontSendNotification);
+    perRow.setSelectedId (pt.perRow, juce::dontSendNotification);
+    if (perRow.getSelectedId() == 0) perRow.setText (juce::String (pt.perRow) + " jacks per row", juce::dontSendNotification);
+    firstRow.setValue (pt.firstRow, juce::dontSendNotification);
+    firstInput.setValue (pt.firstInput, juce::dontSendNotification);
+    const bool bay = pt.mode != DeskTwin::noBay;
+    perRow.setEnabled (bay); firstRow.setEnabled (bay);
+    for (auto& r : rows)
+    {
+        // Empty boxes show the value the setup gives (dim); typed values override it.
+        auto layoutOnly = pt; layoutOnly.edits.clear();
+        const auto def = DeskTwin::patchFor (layoutOnly, r->ch);
+        const auto it = pt.edits.find (r->ch);
+        const DeskTwin::PatchEdit e = it != pt.edits.end() ? it->second : DeskTwin::PatchEdit {};
+        const bool rowBay = (e.normal >= 0 ? e.normal : pt.mode) != DeskTwin::noBay;
+        r->jack.setTextToShowWhenEmpty (rowBay ? (def.jack.isNotEmpty() ? def.jack : juce::String ("e.g. Row 3, jack 5")) : juce::String ("(no patch bay)"), dim);
+        r->input.setTextToShowWhenEmpty (juce::String (def.input), dim);
+        if (! r->jack.hasKeyboardFocus (true))  r->jack.setText (e.jack, false);
+        if (! r->input.hasKeyboardFocus (true)) r->input.setText (e.input > 0 ? juce::String (e.input) : juce::String(), false);
+        r->normal.setSelectedId (e.normal + 2, juce::dontSendNotification);
+        r->jack.setEnabled (rowBay);
+    }
+    clearEdits.setEnabled (! pt.edits.empty());
+}
+
+void PatchBayPage::commit()
+{
+    if (loading) return;
+    DeskTwin::Patch pt = proc.getPatch();
+    pt.mode = juce::jmax (0, mode.getSelectedId() - 1);
+    if (perRow.getSelectedId() > 0) pt.perRow = perRow.getSelectedId();
+    pt.firstRow = (int) firstRow.getValue();
+    pt.firstInput = (int) firstInput.getValue();
+    pt.edits.clear();
+    for (auto& r : rows)
+    {
+        DeskTwin::PatchEdit e { r->input.getText().getIntValue(), r->jack.getText().trim(), r->normal.getSelectedId() - 2 };
+        if (e.input > 0 || e.jack.isNotEmpty() || e.normal >= 0) pt.edits[r->ch] = e;
+    }
+    if (pt == proc.getPatch()) return;
+    proc.setPatch (pt);
+    shownRev = proc.getPatch().rev;
+    loadFromPatch(); // refresh the dim defaults
+}
+
+void PatchBayPage::refresh()
+{
+    if (shownChannels != (proc.getDesk().isSet() ? proc.getDesk().ch : 24)) { rebuildRows(); shownRev = -1; }
+    if (shownRev != proc.getPatch().rev) { shownRev = proc.getPatch().rev; loadFromPatch(); }
+    std::map<int, juce::String> names;
+    for (auto& st : proc.getMixer()) names[st.ch] = st.name.isNotEmpty() ? st.name : juce::String ("(no name)");
+    for (auto& r : rows)
+    {
+        const auto it = names.find (r->ch);
+        r->track.setText (it != names.end() ? it->second : juce::String ("no DeskTwin"), juce::dontSendNotification);
+        r->track.setAlpha (it != names.end() ? 1.0f : 0.5f);
+    }
+}
+
+void PatchBayPage::paint (juce::Graphics& g)
+{
+    g.setColour (dim); g.setFont (juce::FontOptions (11.5f));
+    g.drawText ("1. HOW IS IT WIRED?", 0, 0, 330, 14, juce::Justification::left);
+    g.drawText ("2. JACKS PER ROW", 344, 0, 150, 14, juce::Justification::left);
+    g.drawText ("3. CH 1 IS ON ROW", 508, 0, 120, 14, juce::Justification::left);
+    g.drawText ("4. CH 1 GOES TO INPUT", 640, 0, 150, 14, juce::Justification::left);
+    g.setFont (juce::FontOptions (12.5f));
+    g.drawText ("That fills in every channel below. Only type in a box for a channel wired differently; empty boxes follow the setup.",
+                0, 50, getWidth() - 150, 16, juce::Justification::left);
+    g.setColour (dim); g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    const int y = setupH - 18;
+    g.drawText ("CHANNEL", 6, y, 80, 14, juce::Justification::left);
+    g.drawText ("TRACK", 76, y, 150, 14, juce::Justification::left);
+    g.drawText ("PATCH POINT", 236, y, 200, 14, juce::Justification::left);
+    g.drawText ("INTERFACE INPUT", 452, y, 120, 14, juce::Justification::left);
+    g.drawText ("NORMALLING", 580, y, 160, 14, juce::Justification::left);
+}
+
+void PatchBayPage::resized()
+{
+    mode.setBounds (0, 16, 330, 28);
+    perRow.setBounds (344, 16, 150, 28);
+    firstRow.setBounds (508, 16, 118, 28);
+    firstInput.setBounds (640, 16, 118, 28);
+    clearEdits.setBounds (getWidth() - 140, 46, 140, 24);
+    view.setBounds (0, setupH, getWidth(), getHeight() - setupH);
+    list.setSize (view.getWidth() - 10, (int) rows.size() * rowH);
+    for (size_t i = 0; i < rows.size(); ++i) rows[i]->setBounds (0, (int) i * rowH, list.getWidth(), rowH);
+}
+
+void PatchBayPage::Row::resized()
+{
+    chLabel.setBounds (2, 3, 70, 24);
+    track.setBounds (72, 3, 160, 24);
+    jack.setBounds (236, 3, 204, 24);
+    input.setBounds (452, 3, 116, 24);
+    normal.setBounds (580, 3, 180, 24);
+}
+
 // ---------- editor ----------
 juce::Colour DeskTwinEditor::meterColour (bool clipping) { return clipping ? red : green; }
 
@@ -297,7 +474,7 @@ DeskTwinEditor::DeskTwinEditor (DeskTwin& p)
     : AudioProcessorEditor (p), proc (p), attach (*p.deskChannel, channel)
 {
     setLookAndFeel (&look);
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < numTabs; ++i)
     {
         tabs[i].setClickingTogglesState (false);
         tabs[i].onClick = [this, i] { showPage ((Page) i); };
@@ -312,6 +489,7 @@ DeskTwinEditor::DeskTwinEditor (DeskTwin& p)
     flowViewport.setScrollBarsShown (true, false);
     flowViewport.setScrollBarThickness (8);
     addChildComponent (flowViewport);
+    addChildComponent (patchBay);
 
     channel.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
     channel.textFromValueFunction = [] (double v) { return v < 0.5 ? juce::String ("Auto") : "Ch " + juce::String ((int) v); };
@@ -396,7 +574,8 @@ void DeskTwinEditor::fillSizes()
 void DeskTwinEditor::showPage (Page p)
 {
     page = p;
-    for (int i = 0; i < 4; ++i) tabs[i].setToggleState (i == (int) p, juce::dontSendNotification);
+    for (int i = 0; i < numTabs; ++i) tabs[i].setToggleState (i == (int) p, juce::dontSendNotification);
+    patchBay.setVisible (p == patchPage);
     mixView.setVisible (p == mixerPage);
     flowViewport.setVisible (p == flowPage);
     channel.setVisible (p == trackPage);
@@ -416,7 +595,8 @@ void DeskTwinEditor::timerCallback()
     if (pk > -0.5f) clipAt = now;
     hue = std::fmod (hue + 0.002f, 1.0f);
     if (page == mixerPage) strips.setData (proc.getMixer(), proc.getDesk().ch);
-    if (page == flowPage) flow.setData (proc.getMixer(), proc.getDesk().name);
+    if (page == flowPage) flow.setData (proc.getMixer(), proc.getDesk().name, proc.getPatch());
+    if (page == patchPage) patchBay.refresh();
     if (page == trackPage) manualName.setVisible (! proc.hostSendsName());
     repaint();
 }
@@ -508,7 +688,13 @@ void DeskTwinEditor::paint (juce::Graphics& g)
                     body.removeFromTop (22.0f), juce::Justification::centredLeft);
     }
     else if (page == trackPage) paintTrackPage (g, body);
-    else paintConsolePage (g, body);
+    else if (page == consolePage) paintConsolePage (g, body);
+    else
+    {
+        g.setColour (dim); g.setFont (juce::FontOptions (13.0f));
+        g.drawText ("Map your patch bay once and Signal Flow names the exact jack and interface input to check. Shared by every DeskTwin in the session.",
+                    body.removeFromTop (22.0f), juce::Justification::centredLeft);
+    }
 }
 
 void DeskTwinEditor::paintTrackPage (juce::Graphics& g, juce::Rectangle<float> page)
@@ -557,14 +743,15 @@ void DeskTwinEditor::resized()
 {
     const auto face = faceArea().toNearestInt();
     auto top = face.reduced (22, 14).removeFromTop (30);
-    auto tabRow = top.withSizeKeepingCentre (500, 28);
-    const int tw[4] { 110, 140, 120, 110 };
-    for (int i = 0; i < 4; ++i) { tabs[i].setBounds (tabRow.removeFromLeft (tw[i])); tabRow.removeFromLeft (6); }
+    auto tabRow = top.withSizeKeepingCentre (560, 28);
+    const int tw[numTabs] { 92, 122, 104, 94, 112 };
+    for (int i = 0; i < numTabs; ++i) { tabs[i].setBounds (tabRow.removeFromLeft (tw[i])); tabRow.removeFromLeft (6); }
 
     const auto body = face.reduced (18, 0).withTrimmedTop (14 + 30 + 6 + 22).withTrimmedBottom (16);
     mixView.setBounds (body);
     strips.setSize (juce::jmax (mixView.getWidth(), strips.getWidth()), mixView.getHeight() - 10);
     flowViewport.setBounds (body);
+    patchBay.setBounds (body);
     flow.setSize (flowViewport.getWidth() - 10, juce::jmax (flow.getHeight(), flowViewport.getHeight()));
 
     channel.setBounds (face.getX() + 22, face.getY() + 14 + 30 + 8 + 40 + 34, 170, 170);
