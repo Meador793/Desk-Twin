@@ -175,8 +175,10 @@ void MixerStrips::paint (juce::Graphics& g)
 }
 
 // ---------- signal-flow page ----------
-void FlowView::setData (const std::vector<DeskTwin::Strip>& mix, const juce::String& deskName, const DeskTwin::Patch& p)
+void FlowView::setData (const std::vector<DeskTwin::Strip>& mix, const juce::String& deskName, const DeskTwin::Patch& p,
+                        const std::vector<DeskTwin::Issue>& setupIssues)
 {
+    issues = setupIssues;
     strips.clear();
     unused = 0;
     for (auto& s : mix) { if (s.inUse) strips.push_back (s); else ++unused; }   // only channels in use
@@ -184,7 +186,7 @@ void FlowView::setData (const std::vector<DeskTwin::Strip>& mix, const juce::Str
     std::stable_sort (strips.begin(), strips.end(), [] (const DeskTwin::Strip& a, const DeskTwin::Strip& b)
                       { return DeskTwin::judge (a).level > DeskTwin::judge (b).level; });
     desk = deskName;
-    setSize (getParentWidth(), mapH + juce::jmax (1, (int) strips.size()) * laneH + 40);
+    setSize (getParentWidth(), mapH + issuesHeight() + juce::jmax (1, (int) strips.size()) * laneH + 40);
     repaint();
 }
 
@@ -236,17 +238,39 @@ void FlowView::paint (juce::Graphics& g)
         g.setColour (dim); g.drawText (t, lg.removeFromLeft (180.0f).withTrimmedLeft (6.0f), juce::Justification::left);
     }
 
+    // Setup check: mistakes in how things are patched, each with the fix.
+    float y = (float) mapH;
+    if (! issues.empty())
+    {
+        g.setColour (ink); g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        g.drawText ("SETUP CHECK  -  based on your patch bay, interface and gear", juce::Rectangle<float> (0.0f, y, (float) getWidth(), 22.0f), juce::Justification::left);
+        y += 30.0f;
+        for (auto& is : issues)
+        {
+            auto box = juce::Rectangle<float> (0.0f, y, (float) getWidth(), (float) issueH - 6.0f);
+            y += (float) issueH;
+            const auto c = is.level == 2 ? red : is.level == 1 ? amberWarn : juce::Colour (0xff5aa9e6);
+            g.setColour (juce::Colour (0xff2a2d34)); g.fillRoundedRectangle (box, 6.0f);
+            g.setColour (c); g.fillRoundedRectangle (box.removeFromLeft (5.0f), 2.0f);
+            auto in = box.reduced (12.0f, 4.0f);
+            g.setColour (c); g.setFont (juce::FontOptions (13.5f, juce::Font::bold));
+            g.drawText (is.title, in.removeFromTop (19.0f), juce::Justification::left, true);
+            g.setColour (ink.withAlpha (0.85f)); g.setFont (juce::FontOptions (12.5f));
+            g.drawText ("Fix: " + is.fix, in, juce::Justification::left, true);
+        }
+        y += 8.0f;
+    }
+
     if (strips.empty())
     {
         g.setColour (dim); g.setFont (juce::FontOptions (14.0f));
         g.drawFittedText ("Play or talk into your sources. Every channel that gets signal (or that you name) gets a lane here, live, with problems listed first.",
-                          juce::Rectangle<int> (0, mapH, getWidth(), laneH).reduced (10), juce::Justification::centredLeft, 3);
+                          juce::Rectangle<int> (0, (int) y, getWidth(), laneH).reduced (10), juce::Justification::centredLeft, 3);
         return;
     }
 
     // One lane per channel in use.
     const auto& nodes = DeskTwin::flowNodes();
-    float y = (float) mapH;
     for (auto& s : strips)
     {
         const auto v = DeskTwin::judge (s);
@@ -352,7 +376,8 @@ bool PatchBayPage::needsCable (const DeskTwin::Patch& p, int ch)
 struct PatchBayPage::BayView final : public juce::Component
 {
     explicit BayView (PatchBayPage& o) : owner (o) {}
-    static constexpr int pairH = 104, labelW = 52;
+    static constexpr int labelW = 60;
+    int pairH = 104;   // grows with the window: bigger jacks on a bigger bay
     PatchBayPage& owner;
     int dragCh = 0; juce::Point<float> dragAt;
 
@@ -365,6 +390,7 @@ struct PatchBayPage::BayView final : public juce::Component
         return juce::jlimit (1, 16, most + 1);
     }
     float jackW() const { return ((float) getWidth() - labelW - 12.0f) / (float) owner.proc.getPatch().perRow; }
+    void resized() override { pairH = juce::jlimit (104, 150, (int) (jackW() * 2.6f)); }
 
     // Outboard units in channel chains (front-end preamps sit before the console, so they're not on the bay).
     struct Unit { int ch; juce::String id; juce::Rectangle<float> box; };
@@ -401,7 +427,8 @@ struct PatchBayPage::BayView final : public juce::Component
     static juce::Point<float> unitOut (juce::Rectangle<float> b) { return { b.getRight() - 16.0f, b.getBottom() - 14.0f }; }
     juce::Point<float> centre (juce::Point<int> j, bool top) const
     {
-        return { labelW + jackW() * ((float) j.y + 0.5f), (float) j.x * pairH + (top ? 34.0f : 70.0f) };
+        const float gap = (float) pairH * 0.36f;   // distance between a top jack and its bottom jack
+        return { labelW + jackW() * ((float) j.y + 0.5f), (float) j.x * pairH + (top ? 34.0f : 34.0f + gap) };
     }
     static juce::Colour cableColour (int ch)
     {
@@ -422,7 +449,7 @@ struct PatchBayPage::BayView final : public juce::Component
         }
         std::map<int, int> level;   // channel -> 0 ok, 1 check, 2 problem, -1 unused
         for (auto& s : owner.proc.getMixer()) level[s.ch] = s.inUse ? DeskTwin::judge (s).level : -1;
-        const float jw = jackW(), r = juce::jlimit (3.5f, 8.0f, jw * 0.32f);
+        const float jw = jackW(), r = juce::jlimit (3.5f, 11.0f, jw * 0.3f);
 
         for (int pr = 0; pr < pairs(); ++pr)
         {
@@ -465,6 +492,14 @@ struct PatchBayPage::BayView final : public juce::Component
         }
 
         // Status rings on each channel's out jack, then the patch cables on top.
+        for (auto& is : owner.proc.checkSetup())      // setup issues: ring the interface inputs involved
+            for (int in : is.inputs)
+                if (const auto j = inJack (p, in); j.x >= 0 && j.x < pairs() && is.level > 0)
+                {
+                    const auto c = centre (j, false);
+                    g.setColour (is.level == 2 ? red : amberWarn);
+                    g.drawEllipse (c.x - r - 3, c.y - r - 3, 2 * r + 6, 2 * r + 6, 2.0f);
+                }
         for (int ch = 1; ch <= n; ++ch)
         {
             const auto o = outJack (p, ch);
@@ -888,7 +923,10 @@ DeskTwinEditor::DeskTwinEditor (DeskTwin& p)
             break;
         }
 
-    setSize (W, H);
+    const int w = proc.uiWidth, h = proc.uiHeight;   // read first: resized() below overwrites them
+    setResizable (true, true);
+    setResizeLimits (W, H, 2400, 1400);
+    setSize (w, h);
     showPage (proc.getDesk().isSet() ? mixerPage : consolePage); // first use: choose the console
     startTimerHz (30);
 }
@@ -941,7 +979,7 @@ void DeskTwinEditor::timerCallback()
 {
     hue = std::fmod (hue + 0.002f, 1.0f);
     if (page == mixerPage) strips.setData (proc.getMixer());
-    if (page == flowPage) flow.setData (proc.getMixer(), proc.getDesk().name, proc.getPatch());
+    if (page == flowPage) flow.setData (proc.getMixer(), proc.getDesk().name, proc.getPatch(), proc.checkSetup());
     if (page == patchPage) patchBay.refresh();
     repaint();
 }
@@ -1034,8 +1072,10 @@ void DeskTwinEditor::paint (juce::Graphics& g)
     {
         const auto& d = proc.getDesk();
         g.setColour (dim); g.setFont (juce::FontOptions (13.0f));
-        g.drawText ((d.isSet() ? d.name + "  ·  " + juce::String (d.ch) + " channels" : juce::String ("No console chosen yet"))
-                        + "  ·  " + juce::String (strips.inUseCount()) + " in use  ·  channels light up as soon as they get signal  ·  click a name to rename",
+        g.drawText ((d.isSet() ? d.name + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + juce::String (d.ch) + " channels" : juce::String ("No console chosen yet"))
+                        + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + juce::String (strips.inUseCount()) + " in use" + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + "click a name to rename"
+                        + [this] { int n = 0; for (auto& i : proc.checkSetup()) n += i.level > 0 ? 1 : 0;
+                                   return n > 0 ? juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + juce::String (n) + " setup issue" + (n > 1 ? "s" : "") + ": see SIGNAL FLOW" : juce::String(); }(),
                     body.removeFromTop (22.0f), juce::Justification::centredLeft);
     }
     else if (page == flowPage)
@@ -1092,6 +1132,7 @@ void DeskTwinEditor::paintConsolePage (juce::Graphics& g, juce::Rectangle<float>
 
 void DeskTwinEditor::resized()
 {
+    proc.uiWidth = getWidth(); proc.uiHeight = getHeight();
     const auto face = faceArea().toNearestInt();
     auto top = face.reduced (22, 14).removeFromTop (30);
     auto tabRow = top.withSizeKeepingCentre (560, 28);

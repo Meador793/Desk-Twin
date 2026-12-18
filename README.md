@@ -12,10 +12,11 @@
 
 **[Download](#download)** · **[Website](https://meador793.github.io/Desk-Twin/)**
 
-Free, open-source plug-in (VST3, AU, AAX) for analog consoles. Insert it **once**, on any track, and it meters every channel of your console:
+Free, open-source plug-in (VST3, AU, AAX) for analog consoles. Insert it **once**, on any track, and it meters every channel of your console. The window is resizable, so the bay and meters can fill a big screen:
 
 - **Mixer**: every channel of your console with green/red LED meters, peak hold and clip lamps. Click a name to name a channel. A channel lights up as soon as it gets signal, so sources added mid-session appear on their own.
 - **Signal Flow**: a live map of the setup (sources → console → outputs → patch bay → interface) and a lane per channel in use that marks where the signal stops or breaks, with what to check.
+- **Setup check**: compares your setup (console, patch bay, interface inputs, outboard gear) with what the interface actually hears, flags mistakes and says how to fix them. For example: a re-patch that cuts off a named channel's normal, two cables into one input, a channel patched past the interface's last input, a silent channel while an unassigned input has signal ("likely a cable in the wrong jack: move it to input 13"), or one 1176 on two channels at once.
 - **Patch Bay**: a virtual mirror of your studio's patch bay. Set it up with four choices (wired direct, normalled, half-normalled or not normalled; jacks per row; the row channel 1 is on; the interface input it feeds) and the bay is drawn jack for jack, with color-coded patch cables wherever a channel is re-patched or needs a cable. Drag a cable to re-patch. Add **outboard gear** from a built-in catalog of well-known units (Neve 1073, API 512c, UA 1176LN, LA-2A, Pultec EQP-1A, SSL Bus Compressor, Distressor, Manley Massive Passive and more: 91 units in all, or type your own) to any channel; it's cabled into that channel's chain on the bay, and Signal Flow names the chain to check. Saved with the session.
 - **Input**: where DeskTwin listens. **Audio interface** (default): it reads the interface's inputs alongside your DAW, in any DAW. **This track's channels**: route your inputs into one wide track (REAPER, Pro Tools) for DAWs that keep the interface to themselves.
 - **Console**: choose from 36 analog consoles over 12 channels (SSL, AMS Neve, API, Audient, Rupert Neve Designs, Harrison, Trident, Toft, Soundcraft, Allen & Heath, Mackie, Yamaha, Behringer) or any channel count. Nothing is assumed until you pick.

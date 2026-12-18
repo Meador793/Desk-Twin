@@ -34,15 +34,18 @@ private:
 class FlowView final : public juce::Component
 {
 public:
-    void setData (const std::vector<DeskTwin::Strip>&, const juce::String& deskName, const DeskTwin::Patch&);
+    void setData (const std::vector<DeskTwin::Strip>&, const juce::String& deskName, const DeskTwin::Patch&,
+                  const std::vector<DeskTwin::Issue>& setupIssues = {});
     void paint (juce::Graphics&) override;
-    static constexpr int mapH = 150, laneH = 106;
+    static constexpr int mapH = 150, laneH = 106, issueH = 50;
+    int issuesHeight() const { return issues.empty() ? 0 : 30 + (int) issues.size() * issueH + 8; }
 
 private:
     std::vector<DeskTwin::Strip> strips;
     juce::String desk;
     int unused = 0;
     DeskTwin::Patch patch;
+    std::vector<DeskTwin::Issue> issues;
 };
 
 // Patch bay page: four quick-setup choices fill every channel; the list below shows each channel's

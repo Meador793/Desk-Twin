@@ -86,6 +86,14 @@ public:
     juce::String getInputStatus() const;   // one line for the INPUT page
     bool receiving() const;                // audio arrived in the last second
 
+    int uiWidth = 1200, uiHeight = 720;    // editor size, saved with the session
+
+    // Setup check: mistakes found by comparing the user's setup (console, patch bay, gear) with what the
+    // interface actually hears, each with a suggested fix.
+    struct Issue { int level = 1; juce::String title, fix; std::vector<int> channels, inputs; };
+    std::vector<Issue> checkSetup() const;
+    float inputPeak3 (int input) const;    // loudest peak on an interface input over the last 3 s (dBFS)
+
     // Exposed for the self-test.
     static float toDb (float g) { return g > 0.0f ? juce::Decibels::gainToDecibels (g, -120.0f) : -120.0f; }
     void tickForTest() { timerCallback(); }

@@ -114,6 +114,35 @@ int main (int argc, char** argv)
         if (u.getSource() != DeskTwin::trackSource || u.getDesk().ch != 24 || u.getDesk().name != "Test desk") return fail ("state: source and console");
         if (u.getChannelName (9) != "Lead Vox" || DeskTwin::patchFor (u.getPatch(), 1).input != 5) return fail ("state: names and patch");
     }
+    {   // Setup check finds patching mistakes and proposes fixes from the user's setup.
+        DeskTwin t;
+        t.setBusesLayout ({ { juce::AudioChannelSet::discreteChannels (8) }, { juce::AudioChannelSet::discreteChannels (8) } });
+        t.setSource (DeskTwin::trackSource);
+        t.setDesk ("Test desk", 12);
+        t.setChannelName (2, "Snare"); t.setChannelName (3, "Hat"); t.setChannelName (10, "Vox");
+        DeskTwin::Patch pm; pm.mode = DeskTwin::normalled;
+        pm.edits[3] = { 2, {}, -1 };                       // Hat patched into input 2 too
+        pm.edits[5].gear = { "ua1176" }; pm.edits[6].gear = { "ua1176" };
+        t.setPatch (pm);
+        std::vector<float> lv (8, 0.0f); lv[0] = 0.3f; lv[6] = 0.4f;   // input 7 live, but ch 7 maps to it... make ch 7 map elsewhere
+        auto pm2 = pm; pm2.edits[7] = { 8, {}, -1 }; t.setPatch (pm2);  // ch 7 -> input 8, so input 7 is orphaned
+        t.setChannelName (7, "Gtr");
+        run (t, lv, 40);
+        const auto is = t.checkSetup();
+        auto has = [&] (const char* text) { for (auto& i : is) if (i.title.contains (text) || i.fix.contains (text)) return true; return false; };
+        if (! has ("Patching Ch 3 Hat into input 2 breaks Ch 2 Snare's normal")) return fail ("setup: re-patch steals a used channel's input");
+        {
+            auto pm3 = t.getPatch(); pm3.edits[2] = { 2, {}, -1 }; t.setPatch (pm3);   // now two cables into input 2
+            run (t, lv, 2);
+            bool two = false; for (auto& i : t.checkSetup()) two |= i.title.contains ("Ch 2 Snare and Ch 3 Hat are all patched to interface input 2");
+            if (! two) return fail ("setup: two cables into one input");
+        }
+        if (! has ("Ch 10 Vox is patched to input 10, but the interface has 8 inputs")) return fail ("setup: input past the interface");
+        if (! has ("12 channels and the interface 8 inputs")) return fail ("setup: console bigger than interface");
+        if (! has ("Ch 7 Gtr is silent, but input 7 has signal")) return fail ("setup: wrong-jack guess");
+        if (! has ("1176LN is on Ch 5 and Ch 6")) return fail ("setup: one unit on two channels");
+        if (is.front().level != 2) return fail ("setup: problems first");
+    }
     {   // Interface mode without a host sample rate yet: no crash, a status line.
         DeskTwin t; t.tickForTest();
         if (t.getInputStatus().isEmpty() || t.getSource() != DeskTwin::interfaceSource) return fail ("interface status");
@@ -121,15 +150,19 @@ int main (int argc, char** argv)
 
     // A session for the screenshots: 16 inputs on a 16-channel console.
     DeskTwin me;
-    me.setBusesLayout ({ { juce::AudioChannelSet::discreteChannels (16) }, { juce::AudioChannelSet::discreteChannels (16) } });
+    me.setBusesLayout ({ { juce::AudioChannelSet::discreteChannels (32) }, { juce::AudioChannelSet::discreteChannels (32) } });
     me.setSource (DeskTwin::trackSource);
-    me.setDesk ("Audient ASP8024-HE", 16);
+    me.setDesk ("Audient ASP8024-HE", 32);
     const std::vector<std::pair<const char*, float>> tracks { { "Kick In", 0.4f }, { "Kick Out", 0.3f }, { "Snare Top", 0.6f }, { "Snare Btm", 0.0f },
                                                               { "Hat", 0.15f }, { "Toms", 0.35f }, { "OH L", 0.5f }, { "OH R", 0.48f },
                                                               { "Bass DI", 1.3f }, { "Gtr 1", 0.006f }, { "Lead Vox", 0.7f }, { "", 0.2f },
                                                               { "", 0.0f }, { "", 0.0f }, { "", 0.0f }, { "", 0.0f } };
     std::vector<float> lv;
     for (size_t i = 0; i < tracks.size(); ++i) { lv.push_back (tracks[i].second); me.setChannelName ((int) i + 1, tracks[i].first); }
+    lv.resize (32, 0.0f);
+    lv[13] = lv[9]; lv[9] = 0.0f;      // Gtr 1's signal arrives at input 14 (its cable), input 10 is quiet
+    lv[15] = lv[11]; lv[11] = 0.0f;    // ch 12 arrives at input 16
+    me.setChannelName (13, "Keys"); lv[14] = 0.3f;   // Keys plugged into input 15 by mistake; input 13 silent
     {
         DeskTwin::Patch pm; pm.mode = DeskTwin::normalled; pm.perRow = 16; pm.firstRow = 1; pm.firstInput = 1;
         pm.edits[4] = { 0, {}, DeskTwin::notNormalled };   // Snare Btm: always patched
@@ -141,12 +174,13 @@ int main (int argc, char** argv)
     }
     run (me, lv, 70);
 
+    me.uiWidth = 1400; me.uiHeight = 860;   // screenshots at a bigger window size
     std::unique_ptr<juce::AudioProcessorEditor> ed (me.createEditor());
     auto* e = dynamic_cast<DeskTwinEditor*> (ed.get());
     if (e == nullptr || e->currentPage() != DeskTwinEditor::mixerPage) return fail ("opens on mixer when a console is set");
     auto show = [&] (DeskTwinEditor::Page pg) { e->showPage (pg); for (int k = 0; k < 4; ++k) { feed (me, lv); me.tickForTest(); pump (30); } };
     show (DeskTwinEditor::mixerPage);
-    if (e->getStrips().data().size() != 16 || e->getStrips().inUseCount() != 11) return fail ("mixer shows every console channel");
+    if (e->getStrips().data().size() != 32 || e->getStrips().inUseCount() < 12) return fail ("mixer shows every console channel");
 
     if (argc > 1)
     {

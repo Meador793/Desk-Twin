@@ -363,6 +363,144 @@ void DeskTwin::buildMixer()
     }
 }
 
+float DeskTwin::inputPeak3 (int input) const
+{
+    if (input < 1 || input > juce::jmin (numInputs.load(), maxInputs)) return -120.0f;
+    const auto& h = meters[(size_t) input - 1].peakHist;
+    return *std::max_element (h.begin(), h.end());
+}
+
+std::vector<DeskTwin::Issue> DeskTwin::checkSetup() const
+{
+    std::vector<Issue> out;
+    const int inputs = numInputs.load();
+    if (! desk.isSet()) return out;
+    auto chName = [this] (int ch) { const auto n = getChannelName (ch); return "Ch " + juce::String (ch) + (n.isNotEmpty() ? " " + n : juce::String()); };
+
+    std::map<int, std::vector<int>> byInput;          // interface input -> console channels patched to it
+    for (int ch = 1; ch <= desk.ch; ++ch) byInput[patchFor (patch, ch).input].push_back (ch);
+    auto freeInput = [&] (int notThis)
+    {
+        for (int in = 1; in <= juce::jmax (inputs, desk.ch); ++in)
+            if (in != notThis && byInput.count (in) == 0 && (inputs == 0 || in <= inputs)) return in;
+        return 0;
+    };
+
+    // 1. Two channels into one input. A patch cable takes over a normalled input, so that's only a problem
+    //    when two cables go into one jack, there's no bay to re-patch with, or the channel losing its normal is in use.
+    // Signal on a shared input can't be told apart, so a channel counts as used here when it has a name.
+    auto inUse = [this] (int ch) { return getChannelName (ch).isNotEmpty(); };
+    for (auto& [in, chans] : byInput)
+    {
+        if (chans.size() < 2) continue;
+        std::vector<int> cabled, normal;
+        for (int c : chans) { const auto e = patch.edits.find (c); (e != patch.edits.end() && e->second.input > 0 ? cabled : normal).push_back (c); }
+        juce::StringArray names; for (int c : chans) names.add (chName (c));
+        const int f = freeInput (in);
+        const juce::String freeText = f > 0 ? " to input " + juce::String (f) + " (free)" : juce::String (" to another input");
+        Issue i; i.inputs = { in }; i.channels = chans;
+        if (cabled.size() >= 2 || patch.mode == noBay)
+        {
+            i.level = 2;
+            i.title = names.joinIntoString (" and ") + " are all patched to interface input " + juce::String (in) + ".";
+            i.fix = "An input takes one cable. Re-patch " + chName (chans.back()) + freeText + " on the PATCH BAY page, or drag its cable on the bay.";
+        }
+        else
+        {
+            std::vector<int> lost;
+            for (int c : normal) if (inUse (c)) lost.push_back (c);
+            if (lost.empty()) continue;   // the channel that lost its normal isn't used: fine
+            i.level = 1; i.channels = lost;
+            i.title = "Patching " + chName (cabled.front()) + " into input " + juce::String (in) + " breaks " + chName (lost.front()) + "'s normal, so it no longer reaches the interface.";
+            i.fix = "If you need both, patch " + chName (lost.front()) + freeText + ".";
+        }
+        out.push_back (i);
+    }
+
+    if (inputs > 0)
+    {
+        // 2. A channel you use (named, or re-patched by hand) sent past the interface's last input.
+        for (int ch = 1; ch <= desk.ch; ++ch)
+        {
+            const int in = patchFor (patch, ch).input;
+            const auto e = patch.edits.find (ch);
+            if (in <= inputs || (getChannelName (ch).isEmpty() && (e == patch.edits.end() || e->second.input <= 0))) continue;
+            Issue i; i.level = 2; i.channels = { ch };
+            i.title = chName (ch) + " is patched to input " + juce::String (in) + ", but the interface has " + juce::String (inputs) + " inputs.";
+            const int f = freeInput (0);
+            i.fix = f > 0 ? "Patch it to input " + juce::String (f) + " (free) on the PATCH BAY page, or drag its cable on the bay." : juce::String ("Free an input first, then re-patch it.");
+            out.push_back (i);
+        }
+        // 3. A bigger console than interface: say which channels can't be recorded at once.
+        if (desk.ch > inputs)
+        {
+            Issue i; i.level = 0;
+            i.title = "Your " + desk.name + " has " + juce::String (desk.ch) + " channels and the interface " + juce::String (inputs) + " inputs.";
+            i.fix = "Only " + juce::String (inputs) + " channels can go to the DAW at once. Use the patch bay to choose which ones feed inputs 1-" + juce::String (inputs) + ".";
+            out.push_back (i);
+        }
+
+        // 4. Signal on an input no channel uses, while a channel in use is silent: probably a cable in the wrong jack.
+        // Orphan input: has signal, but no named channel is patched to it.
+        std::vector<int> orphans, silent;
+        for (int in = 1; in <= inputs; ++in)
+        {
+            if (inputPeak3 (in) <= -50.0f) continue;
+            bool named = false;
+            if (auto it = byInput.find (in); it != byInput.end())
+                for (int c : it->second)   // a named channel, or one cabled here on purpose, accounts for the signal
+                {
+                    const auto e = patch.edits.find (c);
+                    named |= getChannelName (c).isNotEmpty() || (e != patch.edits.end() && e->second.input == in);
+                }
+            if (named) continue;
+            const int layoutCh = in - patch.firstInput + 1;   // a half-normal still splits its channel here: expected
+            if (layoutCh >= 1 && layoutCh <= desk.ch && byInput.count (in) == 0 && patchFor (patch, layoutCh).normal == halfNormalled) continue;
+            orphans.push_back (in);
+        }
+        for (auto& st : mixer) if (st.connected && st.name.isNotEmpty() && st.peak3 < -60.0f) silent.push_back (st.ch);
+        for (int in : orphans)
+        {
+            Issue i; i.inputs = { in };
+            if (! silent.empty())
+            {
+                // Pair with the silent channel whose input is nearest: the likeliest wrong jack.
+                auto best = std::min_element (silent.begin(), silent.end(), [&] (int a, int b)
+                    { return std::abs (patchFor (patch, a).input - in) < std::abs (patchFor (patch, b).input - in); });
+                const int ch = *best; silent.erase (best);
+                i.level = 2; i.channels = { ch };
+                i.title = chName (ch) + " is silent, but input " + juce::String (in) + " has signal and none of your named channels is patched to it.";
+                i.fix = "Likely a cable in the wrong jack: move it to input " + juce::String (patchFor (patch, ch).input) + ", or if " + chName (ch)
+                        + " really goes to input " + juce::String (in) + ", drag its cable to " + juce::String (in) + " on the bay.";
+            }
+            else if (byInput.count (in) == 0)
+            {
+                i.level = 1;
+                i.title = "Input " + juce::String (in) + " has signal but isn't mapped to a console channel.";
+                i.fix = "Set which channel feeds it on the PATCH BAY page so it's checked too.";
+            }
+            else continue;   // an unnamed channel getting signal: just a source added mid-session
+            out.push_back (i);
+        }
+    }
+
+    // 5. One physical unit on two channels at once.
+    std::map<juce::String, std::vector<int>> gearUse;
+    for (int ch = 1; ch <= desk.ch; ++ch) for (auto& id : patchFor (patch, ch).gear) if (! id.startsWith ("custom:")) gearUse[id].push_back (ch);
+    for (auto& [id, chans] : gearUse)
+        if (chans.size() > 1)
+        {
+            Issue i; i.level = 1; i.channels = chans;
+            juce::StringArray names; for (int c : chans) names.add (chName (c));
+            i.title = juce::String (gearName (id)) + " is on " + names.joinIntoString (" and ") + ".";
+            i.fix = "If you have one " + juce::String (gearName (id)) + ", it can only be in one channel's chain. Remove it from the others, or ignore this if you own " + juce::String ((int) chans.size()) + ".";
+            out.push_back (i);
+        }
+
+    std::stable_sort (out.begin(), out.end(), [] (const Issue& a, const Issue& b) { return a.level > b.level; });
+    return out;
+}
+
 void DeskTwin::timerCallback()
 {
     if (source.load() == interfaceSource && ! deviceOpen && hostRate > 0.0) openInterface();
@@ -380,6 +518,8 @@ void DeskTwin::getStateInformation (juce::MemoryBlock& dest)
     juce::StringArray nm;
     for (auto& [ch, n] : names) nm.add (juce::String (ch) + "=" + n.removeCharacters ("\n"));
     t.setProperty ("names", nm.joinIntoString ("\n"), nullptr);
+    t.setProperty ("uiW", uiWidth, nullptr);
+    t.setProperty ("uiH", uiHeight, nullptr);
     auto xml = t.createXml();
     if (auto dev = devices.createStateXml()) xml->addChildElement (dev.release());
     else if (savedDevice != nullptr) xml->addChildElement (new juce::XmlElement (*savedDevice));
@@ -395,6 +535,8 @@ void DeskTwin::setStateInformation (const void* data, int size)
     setSource ((int) t.getProperty ("source", (int) interfaceSource));
     if ((int) t.getProperty ("deskCh", 0) > 0) desk = { t.getProperty ("deskName", "").toString(), (int) t.getProperty ("deskCh"), 1 };
     if (t.hasProperty ("patch")) patch = Patch::fromText (t.getProperty ("patch").toString());
+    uiWidth = juce::jlimit (900, 2400, (int) t.getProperty ("uiW", uiWidth));
+    uiHeight = juce::jlimit (500, 1400, (int) t.getProperty ("uiH", uiHeight));
     names.clear();
     for (auto& line : juce::StringArray::fromLines (t.getProperty ("names", "").toString()))
         if (const int ch = line.upToFirstOccurrenceOf ("=", false, false).getIntValue(); ch >= 1 && ch <= maxInputs)
