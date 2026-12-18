@@ -1,9 +1,8 @@
 DeskTwin: install
 =================
 
-Insert DeskTwin on each track you record from the desk (first insert slot). It passes
-(Audio tracks only: not the master track, instrument/MIDI tracks or DAW buses.)
-audio through untouched. The first time you open it, choose your console on the CONSOLE page.
+Insert DeskTwin on each audio track you record from the desk (first insert slot); not on the
+master track, instrument/MIDI tracks or DAW buses. It passes audio through untouched. The first time you open it, choose your console on the CONSOLE page.
 Every DeskTwin in the session then shares one mixer: MIXER shows every console channel,
 SIGNAL FLOW checks each track live, THIS TRACK sets which desk channel the track comes from.
 Tracks you add later appear as soon as you insert DeskTwin on them.
