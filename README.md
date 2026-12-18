@@ -38,6 +38,16 @@ No building needed: download the zip for your computer, unzip it and copy the pl
 
 Then insert DeskTwin on each track you record from the desk and pick your console on the CONSOLE page. All versions: [Releases](../../releases).
 
+**Which tracks get DeskTwin**
+
+| Track | DeskTwin? |
+|---|---|
+| Audio tracks recording a console channel (kick, snare, vocal...) | **Yes**, one per track, in the first insert slot |
+| Audio track recording a desk bus or a hardware synth through the desk | **Yes**, and set its desk channel on THIS TRACK |
+| Master track | No. It's the whole mix, so it can't point to a channel |
+| Instrument / MIDI tracks (software instruments) | No. They never pass through the console |
+| Buses, aux and effect returns inside the DAW | No |
+
 ## Formats per DAW
 
 Logic Pro / GarageBand: AU only. Pro Tools: AAX only (needs PACE signing, see `plugin/AAX-README.txt`). Cubase/Nuendo 14+: VST3 (VST2 off by default). Bitwig: VST3 (no AU). Live, FL Studio, REAPER, Studio One, Digital Performer: VST3, or AU on Mac. No VST2: Steinberg no longer licenses it.
