@@ -51,23 +51,37 @@ class PatchBayPage final : public juce::Component
 {
 public:
     explicit PatchBayPage (DeskTwin&);
-    void refresh();                 // call from the editor timer: follows changes made in other copies
+    ~PatchBayPage() override;
+    void refresh();                 // call from the editor timer
     void paint (juce::Graphics&) override;
     void resized() override;
+    void showBay (bool);            // virtual patch bay vs. editable list
     static constexpr int rowH = 30, setupH = 92;
 
+    // Bay geometry: a jack is (row pair index, jack index), both from 0. {-1, -1} = not on the bay.
+    static juce::Point<int> parseJack (const juce::String& jack, const DeskTwin::Patch&);
+    static juce::Point<int> outJack (const DeskTwin::Patch&, int ch);     // top jack: console channel out
+    static juce::Point<int> inJack (const DeskTwin::Patch&, int input);   // bottom jack: feeds this interface input
+    static bool needsCable (const DeskTwin::Patch&, int ch);
+
 private:
+    struct BayView;
+    std::unique_ptr<BayView> bay;
+    juce::Viewport bayScroll;
+    juce::TextButton bayButton { "BAY VIEW" }, listButton { "LIST" };
     struct Row final : public juce::Component
     {
         int ch = 0;
         juce::Label chLabel;
         juce::TextEditor name, jack, input;
         juce::ComboBox normal;
+        juce::TextButton gear;
         void resized() override;
     };
     void rebuildRows();
     void loadFromPatch();
-    void commit();                  // UI -> processor (shared with every copy)
+    void commit();                  // UI -> processor
+    void gearMenu (int ch);         // add/remove outboard units on a channel's chain
 
     DeskTwin& proc;
     juce::ComboBox mode, perRow;
@@ -95,6 +109,7 @@ public:
     void showPage (Page);
     Page currentPage() const { return page; }
     MixerStrips& getStrips() { return strips; }
+    PatchBayPage& patchBayPage() { return patchBay; }
 
 private:
     void timerCallback() override;

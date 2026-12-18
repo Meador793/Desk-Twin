@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "Gear.h"
 #include "PluginEditor.h"
 
 namespace
@@ -47,7 +48,11 @@ juce::String DeskTwin::Patch::toText() const
 {
     juce::String t = "p1|" + juce::String (mode) + "|" + juce::String (perRow) + "|" + juce::String (firstRow) + "|" + juce::String (firstInput);
     for (auto& [ch, e] : edits)
-        t << ";" << ch << "~" << e.input << "~" << e.normal << "~" << e.jack.removeCharacters (";~|").substring (0, 24);
+    {
+        juce::StringArray g;
+        for (auto& id : e.gear) g.add (id.removeCharacters (";~|+").substring (0, 40));
+        t << ";" << ch << "~" << e.input << "~" << e.normal << "~" << e.jack.removeCharacters (";~|").substring (0, 24) << "~" << g.joinIntoString ("+");
+    }
     return t;
 }
 
@@ -67,7 +72,8 @@ DeskTwin::Patch DeskTwin::Patch::fromText (const juce::String& text)
         const int ch = f[0].getIntValue();
         if (ch < 1 || ch > 128 || f.size() < 3) continue;
         PatchEdit e { juce::jlimit (0, 128, f[1].getIntValue()), f[3].substring (0, 24), juce::jlimit (-1, (int) notNormalled, f[2].getIntValue()) };
-        if (e.input > 0 || e.jack.isNotEmpty() || e.normal >= 0) p.edits[ch] = e;
+        e.gear = juce::StringArray::fromTokens (f[4], "+", ""); e.gear.removeEmptyStrings(); e.gear.removeRange (8, 999);
+        if (! e.isEmpty()) p.edits[ch] = e;
     }
     return p;
 }
@@ -84,6 +90,7 @@ DeskTwin::PatchPoint DeskTwin::patchFor (const Patch& p, int ch)
         if (it->second.input > 0) pt.input = it->second.input;
         if (it->second.normal >= 0) pt.normal = it->second.normal;
         if (it->second.jack.isNotEmpty()) pt.jack = it->second.jack;
+        pt.gear = it->second.gear;
     }
     if (pt.normal == noBay) pt.jack = {};
     return pt;
@@ -96,8 +103,23 @@ juce::String DeskTwin::normalName (int n)
 
 juce::String DeskTwin::patchAdvice (const Verdict& v, const PatchPoint& pt)
 {
-    if (v.level == 0 || v.node < 3) return {};
+    if (v.level == 0) return {};
+    juce::StringArray front, chain;
+    for (auto& id : pt.gear) (gearIsPreamp (id) ? front : chain).add (gearName (id));
     const juce::String in = "interface input " + juce::String (pt.input);
+    if (v.node < 3)
+        return v.node <= 1 && front.size() > 0 ? "This channel's front end: " + front.joinIntoString (" > ") + ". Check its gain and output level too." : juce::String();
+
+    juce::String route;
+    if (chain.size() > 0)
+    {
+        route = "Out > " + chain.joinIntoString (" > ") + " > " + in + ".";
+        if (v.title.startsWith ("No signal"))
+            return route + " Check each unit is powered and not bypassed to silence, and that every patch cable in that chain is seated"
+                   + (pt.normal != noBay ? " at " + pt.jack + "." : juce::String ("."));
+        if (v.title.startsWith ("Clipping")) return route + " Turn down the last unit's output (" + chain[chain.size() - 1] + ") or the interface trim.";
+        return route;
+    }
     if (pt.normal == noBay) return "This channel is wired straight to " + in + ".";
     const juce::String where = "Patch bay " + pt.jack + " feeds " + in + " (" + normalName (pt.normal).toLowerCase() + ").";
     if (! v.title.startsWith ("No signal")) return where;

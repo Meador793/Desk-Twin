@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "Gear.h"
 #include "Consoles.h"
 
 namespace
@@ -316,8 +317,294 @@ namespace
     const int perRowChoices[] { 12, 16, 24, 32, 48, 96 };
 }
 
+// ---------- virtual patch bay ----------
+juce::Point<int> PatchBayPage::parseJack (const juce::String& jack, const DeskTwin::Patch& p)
+{
+    // "Row 3, jack 12" (the layout's own wording; also what users type). Anything else isn't drawn on the bay.
+    const auto t = jack.toLowerCase();
+    if (! t.startsWith ("row") || ! t.contains ("jack")) return { -1, -1 };
+    const int row = t.fromFirstOccurrenceOf ("row", false, false).getIntValue();
+    const int j = t.fromLastOccurrenceOf ("jack", false, false).getIntValue();
+    if (row < p.firstRow || j < 1 || j > p.perRow) return { -1, -1 };
+    return { row - p.firstRow, j - 1 };
+}
+
+juce::Point<int> PatchBayPage::outJack (const DeskTwin::Patch& p, int ch)
+{
+    const auto pt = DeskTwin::patchFor (p, ch);
+    return pt.normal == DeskTwin::noBay ? juce::Point<int> { -1, -1 } : parseJack (pt.jack, p);
+}
+
+juce::Point<int> PatchBayPage::inJack (const DeskTwin::Patch& p, int input)
+{
+    const int pos = input - p.firstInput;   // the layout puts input firstInput + k under bay position k
+    return pos < 0 ? juce::Point<int> { -1, -1 } : juce::Point<int> { pos / p.perRow, pos % p.perRow };
+}
+
+bool PatchBayPage::needsCable (const DeskTwin::Patch& p, int ch)
+{
+    const auto pt = DeskTwin::patchFor (p, ch);
+    if (pt.normal == DeskTwin::noBay) return false;
+    for (auto& id : pt.gear) if (! gearIsPreamp (id)) return true;   // patched out through outboard gear
+    return pt.normal == DeskTwin::notNormalled || outJack (p, ch) != inJack (p, pt.input);
+}
+
+struct PatchBayPage::BayView final : public juce::Component
+{
+    explicit BayView (PatchBayPage& o) : owner (o) {}
+    static constexpr int pairH = 104, labelW = 52;
+    PatchBayPage& owner;
+    int dragCh = 0; juce::Point<float> dragAt;
+
+    int pairs() const
+    {
+        const auto& p = owner.proc.getPatch();
+        const int n = owner.proc.getDesk().isSet() ? owner.proc.getDesk().ch : 24;
+        int most = (n - 1) / p.perRow;
+        for (int ch = 1; ch <= n; ++ch) most = juce::jmax (most, outJack (p, ch).x, inJack (p, DeskTwin::patchFor (p, ch).input).x);
+        return juce::jlimit (1, 16, most + 1);
+    }
+    float jackW() const { return ((float) getWidth() - labelW - 12.0f) / (float) owner.proc.getPatch().perRow; }
+
+    // Outboard units in channel chains (front-end preamps sit before the console, so they're not on the bay).
+    struct Unit { int ch; juce::String id; juce::Rectangle<float> box; };
+    static constexpr int unitW = 104, unitH = 60, unitTop = 28, unitGap = 8, lineH = unitH + 26;
+    std::vector<Unit> units() const
+    {
+        // Each channel's chain is placed under its out jack when there's room, so cables stay short.
+        std::vector<Unit> u;
+        const auto& p = owner.proc.getPatch();
+        if (p.mode == DeskTwin::noBay) return u;
+        const int n = owner.proc.getDesk().isSet() ? owner.proc.getDesk().ch : 24;
+        const float top = (float) (pairs() * pairH + unitTop), right = (float) getWidth() - 8.0f;
+        float cursor = (float) labelW; int line = 0;
+        for (int ch = 1; ch <= n; ++ch)
+        {
+            const auto o = outJack (p, ch);
+            float x = o.x >= 0 ? juce::jmax (cursor, centre (o, true).x - 24.0f) : cursor;
+            for (auto& id : DeskTwin::patchFor (p, ch).gear)
+            {
+                if (gearIsPreamp (id)) continue;
+                if (x + unitW > right) { ++line; x = (float) labelW; }
+                u.push_back ({ ch, id, { x, top + (float) line * lineH, (float) unitW, (float) unitH } });
+                x += unitW + unitGap; cursor = x;
+            }
+        }
+        return u;
+    }
+    int totalHeight() const
+    {
+        const auto u = units();
+        return pairs() * pairH + (u.empty() ? 0 : unitTop + (int) ((u.back().box.getY() - (pairs() * pairH + unitTop)) / lineH + 1) * lineH) + 24;
+    }
+    static juce::Point<float> unitIn (juce::Rectangle<float> b)  { return { b.getX() + 16.0f, b.getBottom() - 14.0f }; }
+    static juce::Point<float> unitOut (juce::Rectangle<float> b) { return { b.getRight() - 16.0f, b.getBottom() - 14.0f }; }
+    juce::Point<float> centre (juce::Point<int> j, bool top) const
+    {
+        return { labelW + jackW() * ((float) j.y + 0.5f), (float) j.x * pairH + (top ? 34.0f : 70.0f) };
+    }
+    static juce::Colour cableColour (int ch)
+    {
+        static const juce::uint32 c[] { 0xffe8453c, 0xfff2a33a, 0xfff4d03f, 0xff3fbf5f, 0xff38a8e0, 0xff8e5cd9, 0xffe85aa6, 0xfff5f5f5 };
+        return juce::Colour (c[(ch - 1) % 8]);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& p = owner.proc.getPatch();
+        const int n = owner.proc.getDesk().isSet() ? owner.proc.getDesk().ch : 24;
+        if (p.mode == DeskTwin::noBay)
+        {
+            g.setColour (dim); g.setFont (juce::FontOptions (15.0f));
+            g.drawFittedText ("No patch bay: every channel is wired straight to the interface.\nChoose \"Patch bay, normalled\" (or how yours is wired) in step 1 to see your bay here.",
+                              getLocalBounds().reduced (20), juce::Justification::centred, 3);
+            return;
+        }
+        std::map<int, int> level;   // channel -> 0 ok, 1 check, 2 problem, -1 unused
+        for (auto& s : owner.proc.getMixer()) level[s.ch] = s.inUse ? DeskTwin::judge (s).level : -1;
+        const float jw = jackW(), r = juce::jlimit (3.5f, 8.0f, jw * 0.32f);
+
+        for (int pr = 0; pr < pairs(); ++pr)
+        {
+            // Rack strip with ears and screws.
+            auto strip = juce::Rectangle<float> (0.0f, (float) pr * pairH + 4.0f, (float) getWidth() - 4.0f, (float) pairH - 10.0f);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3e46), 0, strip.getY(), juce::Colour (0xff22252b), 0, strip.getBottom(), false));
+            g.fillRoundedRectangle (strip, 5.0f);
+            g.setColour (juce::Colour (0x66000000)); g.drawRoundedRectangle (strip, 5.0f, 1.0f);
+            for (float sy : { strip.getY() + 10.0f, strip.getBottom() - 10.0f })
+                for (float sx : { 10.0f, strip.getRight() - 10.0f })
+                { g.setColour (juce::Colour (0xffb8bcc4)); g.fillEllipse (sx - 3.5f, sy - 3.5f, 7.0f, 7.0f); g.setColour (juce::Colour (0xff60646c)); g.drawLine (sx - 2.5f, sy, sx + 2.5f, sy, 1.0f); }
+            g.setColour (dim); g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+            g.drawText ("ROW " + juce::String (p.firstRow + pr), 18, (int) strip.getY() + 6, labelW - 18, 12, juce::Justification::left);
+            g.setFont (juce::FontOptions (9.5f));
+            g.drawText ("OUTS", 18, (int) centre ({ pr, 0 }, true).y - 6, labelW - 18, 12, juce::Justification::left);
+            g.drawText ("INPUTS", 18, (int) centre ({ pr, 0 }, false).y - 6, labelW - 18, 12, juce::Justification::left);
+
+            for (int j = 0; j < p.perRow; ++j)
+            {
+                const int ch = pr * p.perRow + j + 1;   // the layout's channel at this position
+                const auto top = centre ({ pr, j }, true), bot = centre ({ pr, j }, false);
+                // Normal link between the pair (dotted = half-normalled; none = not normalled).
+                if (p.mode != DeskTwin::notNormalled)
+                {
+                    g.setColour (juce::Colour (0x55c8ccd4));
+                    const float dash[] { 2.0f, p.mode == DeskTwin::halfNormalled ? 3.0f : 0.01f };
+                    g.drawDashedLine ({ top.x, top.y + r + 1, bot.x, bot.y - r - 1 }, dash, 2, 1.0f);
+                }
+                for (auto c : { top, bot })
+                {
+                    g.setColour (juce::Colour (0xffc9ced6)); g.fillEllipse (c.x - r - 1.5f, c.y - r - 1.5f, 2 * r + 3, 2 * r + 3);
+                    g.setColour (juce::Colour (0xff0b0c0e)); g.fillEllipse (c.x - r * 0.6f, c.y - r * 0.6f, r * 1.2f, r * 1.2f);
+                }
+                g.setFont (juce::FontOptions (9.0f));
+                g.setColour (ch <= n ? ink.withAlpha (0.85f) : dim.withAlpha (0.4f));
+                g.drawText (juce::String (ch), juce::Rectangle<float> (top.x - jw / 2, top.y - r - 14, jw, 11), juce::Justification::centred);
+                g.setColour (dim);
+                g.drawText (juce::String (p.firstInput + pr * p.perRow + j), juce::Rectangle<float> (bot.x - jw / 2, bot.y + r + 3, jw, 11), juce::Justification::centred);
+            }
+        }
+
+        // Status rings on each channel's out jack, then the patch cables on top.
+        for (int ch = 1; ch <= n; ++ch)
+        {
+            const auto o = outJack (p, ch);
+            if (o.x < 0 || ! level.count (ch) || level[ch] < 0) continue;
+            const auto c = centre (o, true);
+            g.setColour (level[ch] == 2 ? red : level[ch] == 1 ? amberWarn : green);
+            g.drawEllipse (c.x - r - 3, c.y - r - 3, 2 * r + 6, 2 * r + 6, 1.6f);
+        }
+        // Outboard rack: each unit with IN/OUT jacks; its channel's chain is cabled through it.
+        const auto us = units();
+        if (! us.empty())
+        {
+            const float y = (float) pairs() * pairH;
+            g.setColour (dim); g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+            g.drawText ("OUTBOARD", 18, (int) y + 6, 200, 14, juce::Justification::left);
+            for (size_t i = 0; i < us.size(); ++i)
+            {
+                const auto b = us[i].box;
+                const auto* m = findGear (us[i].id);
+                const auto face = m == nullptr ? juce::Colour (0xff4a4f58)
+                                : m->type == GearModel::eq ? juce::Colour (0xff3d5a73)
+                                : m->type == GearModel::limiter ? juce::Colour (0xff6b3a3a)
+                                : m->type == GearModel::compressor ? juce::Colour (0xff5b5f68) : juce::Colour (0xff4a4f58);
+                g.setGradientFill (juce::ColourGradient (face.brighter (0.25f), b.getX(), b.getY(), face.darker (0.4f), b.getX(), b.getBottom(), false));
+                g.fillRoundedRectangle (b, 4.0f);
+                g.setColour (juce::Colour (0x88000000)); g.drawRoundedRectangle (b, 4.0f, 1.0f);
+                g.setColour (cableColour (us[i].ch)); g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+                g.drawText ("CH " + juce::String (us[i].ch), b.withTrimmedTop (b.getHeight() - 22.0f), juce::Justification::centred);
+                g.setColour (dim); g.setFont (juce::FontOptions (8.5f));
+                g.drawText ("IN", juce::Rectangle<float> (b.getX() + 4, b.getBottom() + 2, 24, 10), juce::Justification::centred);
+                g.drawText ("OUT", juce::Rectangle<float> (b.getRight() - 28, b.getBottom() + 2, 24, 10), juce::Justification::centred);
+                for (auto c : { unitIn (b), unitOut (b) })
+                {
+                    g.setColour (juce::Colour (0xffc9ced6)); g.fillEllipse (c.x - r - 1.5f, c.y - r - 1.5f, 2 * r + 3, 2 * r + 3);
+                    g.setColour (juce::Colour (0xff0b0c0e)); g.fillEllipse (c.x - r * 0.6f, c.y - r * 0.6f, r * 1.2f, r * 1.2f);
+                }
+            }
+        }
+
+        for (int ch = 1; ch <= n; ++ch)
+        {
+            const auto o = outJack (p, ch), i = inJack (p, DeskTwin::patchFor (p, ch).input);
+            if (o.x < 0 || ch == dragCh) continue;
+            // Chain through this channel's outboard units, else a straight patch where one is needed.
+            std::vector<juce::Rectangle<float>> chain;
+            for (auto& un : us) if (un.ch == ch) chain.push_back (un.box);
+            if (! chain.empty())
+            {
+                auto from = centre (o, true);
+                for (auto& b : chain) { drawCable (g, from, unitIn (b), cableColour (ch), r); from = unitOut (b); }
+                if (i.x >= 0) drawCable (g, from, centre (i, false), cableColour (ch), r);
+            }
+            else if (needsCable (p, ch) && i.x >= 0) drawCable (g, centre (o, true), centre (i, false), cableColour (ch), r);
+        }
+        for (auto& un : us)   // keep unit labels readable over the cables
+        {
+            g.setColour (juce::Colour (0xcc1d1f24)); g.fillRoundedRectangle (un.box.reduced (14.0f, 0.0f).withTrimmedTop (3.0f).withHeight (20.0f), 3.0f);
+            g.setColour (ink); g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+            g.drawFittedText (gearName (un.id), un.box.reduced (16.0f, 4.0f).withHeight (18.0f).toNearestInt(), juce::Justification::centred, 1, 0.7f);
+        }
+        if (dragCh > 0) drawCable (g, centre (outJack (p, dragCh), true), dragAt, cableColour (dragCh), r);
+
+        g.setColour (dim); g.setFont (juce::FontOptions (12.0f));
+        g.drawText ("Top: console outs (rings show signal: green OK, amber check, red problem). Bottom: interface inputs. Drag from a top jack to a bottom jack to re-patch.",
+                    0, totalHeight() - 22, getWidth(), 18, juce::Justification::left);
+    }
+
+    static void drawCable (juce::Graphics& g, juce::Point<float> a, juce::Point<float> b, juce::Colour c, float r)
+    {
+        // A short TRS patch cable: plugs at both ends, sagging between them.
+        juce::Path cable;
+        const float sag = 16.0f + std::abs (b.x - a.x) * 0.12f;
+        cable.startNewSubPath (a);
+        cable.cubicTo (a.x, juce::jmax (a.y, b.y) + sag, b.x, juce::jmax (a.y, b.y) + sag, b.x, b.y);
+        g.setColour (juce::Colour (0x66000000)); g.strokePath (cable, juce::PathStrokeType (r * 0.9f + 2.0f), juce::AffineTransform::translation (1.5f, 2.0f));
+        g.setColour (c.darker (0.25f)); g.strokePath (cable, juce::PathStrokeType (r * 0.9f + 1.0f));
+        g.setColour (c); g.strokePath (cable, juce::PathStrokeType (r * 0.5f));
+        for (auto pt : { a, b })
+        {
+            g.setColour (juce::Colour (0xff2a2c31)); g.fillEllipse (pt.x - r - 1, pt.y - r - 1, 2 * r + 2, 2 * r + 2);
+            g.setColour (c); g.fillEllipse (pt.x - r * 0.7f, pt.y - r * 0.7f, r * 1.4f, r * 1.4f);
+            g.setColour (juce::Colours::white.withAlpha (0.35f)); g.fillEllipse (pt.x - r * 0.45f, pt.y - r * 0.55f, r * 0.5f, r * 0.4f);
+        }
+    }
+
+    // Which jack is under the mouse: {pair, jack} and whether it's the top (out) row.
+    bool hit (juce::Point<float> m, juce::Point<int>& j, bool& top) const
+    {
+        const auto& p = owner.proc.getPatch();
+        for (int pr = 0; pr < pairs(); ++pr)
+            for (int k = 0; k < p.perRow; ++k)
+                for (bool t : { true, false })
+                    if (centre ({ pr, k }, t).getDistanceFrom (m) < juce::jmax (8.0f, jackW() * 0.45f)) { j = { pr, k }; top = t; return true; }
+        return false;
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const auto& p = owner.proc.getPatch();
+        juce::Point<int> j; bool top = false;
+        if (p.mode == DeskTwin::noBay || ! hit (e.position, j, top) || ! top) return;
+        const int n = owner.proc.getDesk().isSet() ? owner.proc.getDesk().ch : 24;
+        for (int ch = 1; ch <= n; ++ch) if (outJack (p, ch) == j) { dragCh = ch; dragAt = e.position; repaint(); return; }
+    }
+    void mouseDrag (const juce::MouseEvent& e) override { if (dragCh > 0) { dragAt = e.position; repaint(); } }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        juce::Point<int> j; bool top = false;
+        if (dragCh > 0 && hit (e.position, j, top) && ! top)
+        {
+            auto p = owner.proc.getPatch();
+            auto& ed = p.edits[dragCh];
+            ed.input = p.firstInput + j.x * p.perRow + j.y;   // the input under that bottom jack
+            owner.proc.setPatch (p);
+            owner.shownRev = -1;
+            owner.refresh();
+        }
+        dragCh = 0; repaint();
+    }
+};
+
+PatchBayPage::~PatchBayPage() = default;
+
+void PatchBayPage::showBay (bool b)
+{
+    bayButton.setToggleState (b, juce::dontSendNotification);
+    listButton.setToggleState (! b, juce::dontSendNotification);
+    bayScroll.setVisible (b); view.setVisible (! b);
+    repaint();
+}
+
 PatchBayPage::PatchBayPage (DeskTwin& p) : proc (p)
 {
+    bay = std::make_unique<BayView> (*this);
+    bayScroll.setViewedComponent (bay.get(), false);
+    bayScroll.setScrollBarsShown (true, false);
+    bayScroll.setScrollBarThickness (8);
+    addChildComponent (bayScroll);
+    bayButton.onClick = [this] { showBay (true); };
+    listButton.onClick = [this] { showBay (false); };
+    addAndMakeVisible (bayButton); addAndMakeVisible (listButton);
     mode.addItemList ({ "No patch bay: desk goes straight to the interface", "Patch bay, normalled", "Patch bay, half-normalled", "Patch bay, not normalled (always patched)" }, 1);
     for (int n : perRowChoices) perRow.addItem (juce::String (n) + " jacks per row", n);
     for (auto* sl : { &firstRow, &firstInput })
@@ -338,8 +625,9 @@ PatchBayPage::PatchBayPage (DeskTwin& p) : proc (p)
     view.setViewedComponent (&list, false);
     view.setScrollBarsShown (true, false);
     view.setScrollBarThickness (8);
-    addAndMakeVisible (view);
+    addChildComponent (view);
     refresh();
+    showBay (true);
 }
 
 void PatchBayPage::rebuildRows()
@@ -358,13 +646,14 @@ void PatchBayPage::rebuildRows()
         r->name.setInputRestrictions (40);
         r->name.setTextToShowWhenEmpty ("Name", dim);
         r->name.onTextChange = [this, ch, n = &r->name] { proc.setChannelName (ch, n->getText()); };
+        r->gear.onClick = [this, ch] { gearMenu (ch); };
         r->input.setInputRestrictions (3, "0123456789");
         r->jack.setInputRestrictions (24);
         r->normal.addItemList ({ "Same as setup", "No patch bay", "Normalled", "Half-normalled", "Not normalled" }, 1);
         r->jack.onTextChange = [this] { commit(); };
         r->input.onTextChange = [this] { commit(); };
         r->normal.onChange = [this] { commit(); };
-        for (juce::Component* c : { (juce::Component*) &r->chLabel, (juce::Component*) &r->name, (juce::Component*) &r->jack, (juce::Component*) &r->input, (juce::Component*) &r->normal })
+        for (juce::Component* c : { (juce::Component*) &r->chLabel, (juce::Component*) &r->name, (juce::Component*) &r->jack, (juce::Component*) &r->input, (juce::Component*) &r->normal, (juce::Component*) &r->gear })
             r->addAndMakeVisible (c);
         list.addAndMakeVisible (*r);
         rows.push_back (std::move (r));
@@ -397,6 +686,9 @@ void PatchBayPage::loadFromPatch()
         if (! r->input.hasKeyboardFocus (true)) r->input.setText (e.input > 0 ? juce::String (e.input) : juce::String(), false);
         r->normal.setSelectedId (e.normal + 2, juce::dontSendNotification);
         r->jack.setEnabled (rowBay);
+        juce::StringArray names; for (auto& id : e.gear) names.add (gearName (id));
+        r->gear.setButtonText (names.isEmpty() ? juce::String ("+ GEAR") : names.joinIntoString (" > "));
+        r->gear.setTooltip (names.joinIntoString (" > "));
     }
     clearEdits.setEnabled (! pt.edits.empty());
 }
@@ -409,11 +701,13 @@ void PatchBayPage::commit()
     if (perRow.getSelectedId() > 0) pt.perRow = perRow.getSelectedId();
     pt.firstRow = (int) firstRow.getValue();
     pt.firstInput = (int) firstInput.getValue();
+    const auto old = pt.edits;
     pt.edits.clear();
     for (auto& r : rows)
     {
         DeskTwin::PatchEdit e { r->input.getText().getIntValue(), r->jack.getText().trim(), r->normal.getSelectedId() - 2 };
-        if (e.input > 0 || e.jack.isNotEmpty() || e.normal >= 0) pt.edits[r->ch] = e;
+        if (auto it = old.find (r->ch); it != old.end()) e.gear = it->second.gear;   // edited with its own menu
+        if (! e.isEmpty()) pt.edits[r->ch] = e;
     }
     if (pt == proc.getPatch()) return;
     proc.setPatch (pt);
@@ -423,11 +717,62 @@ void PatchBayPage::commit()
 
 void PatchBayPage::refresh()
 {
+    if (bayScroll.isVisible()) { bay->setSize (bayScroll.getWidth() - 10, bay->totalHeight()); bay->repaint(); }
     if (shownChannels != (proc.getDesk().isSet() ? proc.getDesk().ch : 24)) { rebuildRows(); shownRev = -1; }
     if (shownRev != proc.getPatch().rev) { shownRev = proc.getPatch().rev; loadFromPatch(); }
     for (auto& r : rows)
         if (! r->name.hasKeyboardFocus (true) && r->name.getText() != proc.getChannelName (r->ch))
             r->name.setText (proc.getChannelName (r->ch), false);
+}
+
+void PatchBayPage::gearMenu (int ch)
+{
+    // Catalog grouped by type, then maker; picking a unit adds it to the end of the channel's chain.
+    juce::PopupMenu menu;
+    std::map<int, std::map<juce::String, juce::PopupMenu>> byType;
+    const auto& cat = gearCatalog();
+    for (int i = 0; i < (int) cat.size(); ++i) byType[(int) cat[(size_t) i].type][cat[(size_t) i].maker].addItem (100 + i, cat[(size_t) i].model);
+    for (auto& [type, makers] : byType)
+    {
+        juce::PopupMenu sub;
+        for (auto& [maker, items] : makers) sub.addSubMenu (maker, items);
+        menu.addSubMenu (gearTypeName ((GearModel::Type) type), sub);
+    }
+    menu.addItem (1, "Other unit (type its name)...");
+    const auto cur = DeskTwin::patchFor (proc.getPatch(), ch).gear;
+    menu.addSeparator();
+    for (int i = 0; i < cur.size(); ++i) menu.addItem (2000 + i, "Remove " + gearName (cur[i]));
+    menu.addItem (3, "Clear chain", cur.size() > 0);
+
+    juce::Component::SafePointer<PatchBayPage> safe (this);
+    auto apply = [safe, ch] (std::function<void (juce::StringArray&)> change)
+    {
+        if (safe == nullptr) return;
+        auto p = safe->proc.getPatch();
+        change (p.edits[ch].gear);
+        if (p.edits[ch].isEmpty()) p.edits.erase (ch);
+        safe->proc.setPatch (p);
+        safe->shownRev = -1; safe->refresh();
+    };
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (rows[(size_t) ch - 1]->gear), [safe, apply] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        if (r >= 100 && r < 2000) apply ([id = juce::String (gearCatalog()[(size_t) r - 100].id)] (juce::StringArray& g) { if (g.size() < 8) g.add (id); });
+        else if (r >= 2000) apply ([r] (juce::StringArray& g) { g.remove (r - 2000); });
+        else if (r == 3) apply ([] (juce::StringArray& g) { g.clear(); });
+        else if (r == 1)
+        {
+            auto* w = new juce::AlertWindow ("Add outboard unit", "Name of the unit (e.g. Fairchild 670)", juce::MessageBoxIconType::NoIcon, safe.getComponent());
+            w->addTextEditor ("name", {});
+            w->addButton ("Add", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            w->enterModalState (true, juce::ModalCallbackFunction::create ([w, apply] (int ok)
+            {
+                const auto n = w->getTextEditorContents ("name").trim().removeCharacters (";~|+").substring (0, 30);
+                if (ok == 1 && n.isNotEmpty()) apply ([n] (juce::StringArray& g) { if (g.size() < 8) g.add ("custom:" + n); });
+            }), true);
+        }
+    });
 }
 
 void PatchBayPage::paint (juce::Graphics& g)
@@ -438,15 +783,18 @@ void PatchBayPage::paint (juce::Graphics& g)
     g.drawText ("3. CH 1 IS ON ROW", 508, 0, 120, 14, juce::Justification::left);
     g.drawText ("4. CH 1 GOES TO INPUT", 640, 0, 150, 14, juce::Justification::left);
     g.setFont (juce::FontOptions (12.5f));
-    g.drawText ("That fills in every channel below. Only type in a box for a channel wired differently; empty boxes follow the setup.",
-                0, 50, getWidth() - 150, 16, juce::Justification::left);
+    g.drawText (bayScroll.isVisible() ? "That lays out your bay. Drag a cable to re-patch, or use LIST to type exceptions."
+                                 : "That fills in every channel. Only type in a box for a channel wired differently.",
+                0, 50, getWidth() - 400, 16, juce::Justification::left);
+    if (bayScroll.isVisible()) return;
     g.setColour (dim); g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
     const int y = setupH - 18;
     g.drawText ("CHANNEL", 6, y, 80, 14, juce::Justification::left);
-    g.drawText ("NAME", 76, y, 150, 14, juce::Justification::left);
-    g.drawText ("PATCH POINT", 236, y, 200, 14, juce::Justification::left);
-    g.drawText ("INTERFACE INPUT", 452, y, 120, 14, juce::Justification::left);
-    g.drawText ("NORMALLING", 580, y, 160, 14, juce::Justification::left);
+    g.drawText ("NAME", 76, y, 140, 14, juce::Justification::left);
+    g.drawText ("PATCH POINT", 222, y, 150, 14, juce::Justification::left);
+    g.drawText ("INPUT", 378, y, 70, 14, juce::Justification::left);
+    g.drawText ("NORMALLING", 456, y, 150, 14, juce::Justification::left);
+    g.drawText ("OUTBOARD GEAR", 614, y, 200, 14, juce::Justification::left);
 }
 
 void PatchBayPage::resized()
@@ -456,7 +804,11 @@ void PatchBayPage::resized()
     firstRow.setBounds (508, 16, 118, 28);
     firstInput.setBounds (640, 16, 118, 28);
     clearEdits.setBounds (getWidth() - 140, 46, 140, 24);
+    listButton.setBounds (getWidth() - 140 - 8 - 70, 46, 70, 24);
+    bayButton.setBounds (getWidth() - 140 - 8 - 70 - 4 - 100, 46, 100, 24);
     view.setBounds (0, setupH, getWidth(), getHeight() - setupH);
+    bayScroll.setBounds (0, setupH - 16, getWidth(), getHeight() - setupH + 16);
+    bay->setSize (bayScroll.getWidth() - 10, bay->totalHeight());
     list.setSize (view.getWidth() - 10, (int) rows.size() * rowH);
     for (size_t i = 0; i < rows.size(); ++i) rows[i]->setBounds (0, (int) i * rowH, list.getWidth(), rowH);
 }
@@ -464,10 +816,11 @@ void PatchBayPage::resized()
 void PatchBayPage::Row::resized()
 {
     chLabel.setBounds (2, 3, 70, 24);
-    name.setBounds (72, 3, 156, 24);
-    jack.setBounds (236, 3, 204, 24);
-    input.setBounds (452, 3, 116, 24);
-    normal.setBounds (580, 3, 180, 24);
+    name.setBounds (72, 3, 142, 24);
+    jack.setBounds (222, 3, 148, 24);
+    input.setBounds (378, 3, 70, 24);
+    normal.setBounds (456, 3, 150, 24);
+    gear.setBounds (614, 3, juce::jmax (80, getWidth() - 618), 24);
 }
 
 // ---------- editor ----------

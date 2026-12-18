@@ -1,6 +1,8 @@
 // Self-test + screenshots for DeskTwin. Usage: DeskTwinSnapshot [out-prefix]
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/Gear.h"
+#include <set>
 
 static int fail (const char* what) { std::fprintf (stderr, "FAIL: %s\n", what); return 1; }
 static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
@@ -58,6 +60,35 @@ int main (int argc, char** argv)
         if (! DeskTwin::patchAdvice (DeskTwin::judge (dead), direct).contains ("straight to interface input 4")) return fail ("no-bay advice");
     }
 
+    {   // Virtual patch bay geometry and cables.
+        DeskTwin::Patch pm; pm.mode = DeskTwin::normalled; pm.perRow = 24; pm.firstRow = 2; pm.firstInput = 1;
+        if (PatchBayPage::outJack (pm, 26) != juce::Point<int> (1, 1) || PatchBayPage::inJack (pm, 26) != juce::Point<int> (1, 1)) return fail ("bay jack positions");
+        if (PatchBayPage::parseJack ("Row 3, jack 2", pm) != juce::Point<int> (1, 1) || PatchBayPage::parseJack ("tie line", pm).x != -1) return fail ("bay jack parse");
+        if (PatchBayPage::needsCable (pm, 5)) return fail ("normalled channel needs no cable");
+        pm.edits[5] = { 9, {}, -1 };
+        if (! PatchBayPage::needsCable (pm, 5)) return fail ("re-patched channel draws a cable");
+        pm.edits[6] = { 0, {}, DeskTwin::notNormalled };
+        if (! PatchBayPage::needsCable (pm, 6)) return fail ("not-normalled channel draws a cable");
+        pm.mode = DeskTwin::noBay;
+        if (PatchBayPage::needsCable (pm, 5)) return fail ("no bay, no cables");
+    }
+    {   // Outboard gear: catalog, chains saved in the patch text, advice names the chain.
+        std::set<juce::String> ids;
+        for (auto& m : gearCatalog()) if (! ids.insert (m.id).second || juce::String (m.model).isEmpty()) return fail ("gear catalog ids unique");
+        if (gearCatalog().size() < 60 || ! gearIsPreamp ("neve1073spx") || gearIsPreamp ("ua1176")) return fail ("gear catalog types");
+        DeskTwin::Patch pm; pm.mode = DeskTwin::normalled;
+        pm.edits[3].gear = { "neve1073spx", "ua1176", "custom:Fairchild 670" };
+        pm.edits[4].jack = {}; pm.edits[4].gear = { "la2a" };
+        const auto back = DeskTwin::Patch::fromText (pm.toText());
+        if (DeskTwin::patchFor (back, 3).gear != pm.edits[3].gear || DeskTwin::patchFor (back, 4).gear[0] != "la2a") return fail ("gear chain round trip");
+        if (! PatchBayPage::needsCable (back, 3) || PatchBayPage::needsCable (back, 5)) return fail ("gear chain is cabled");
+        DeskTwin::Strip dead; dead.connected = true; dead.peak3 = -90.0f;
+        const auto adv = DeskTwin::patchAdvice (DeskTwin::judge (dead), DeskTwin::patchFor (back, 3));
+        if (! adv.contains ("1176LN > Fairchild 670 > interface input 3") || adv.contains ("1073")) return fail ("gear advice names the chain");
+        DeskTwin::Strip low; low.connected = true; low.peak3 = -50.0f;
+        if (! DeskTwin::patchAdvice (DeskTwin::judge (low), DeskTwin::patchFor (back, 3)).contains ("1073SPX")) return fail ("front-end preamp advice");
+    }
+
     {   // One copy meters every channel of a wide track; channels appear when signal arrives (mid-session too).
         DeskTwin t;
         if (! t.setBusesLayout ({ { juce::AudioChannelSet::discreteChannels (16) }, { juce::AudioChannelSet::discreteChannels (16) } })) return fail ("16-channel track accepted");
@@ -100,9 +131,12 @@ int main (int argc, char** argv)
     std::vector<float> lv;
     for (size_t i = 0; i < tracks.size(); ++i) { lv.push_back (tracks[i].second); me.setChannelName ((int) i + 1, tracks[i].first); }
     {
-        DeskTwin::Patch pm; pm.mode = DeskTwin::normalled; pm.perRow = 24; pm.firstRow = 1; pm.firstInput = 1;
+        DeskTwin::Patch pm; pm.mode = DeskTwin::normalled; pm.perRow = 16; pm.firstRow = 1; pm.firstInput = 1;
         pm.edits[4] = { 0, {}, DeskTwin::notNormalled };   // Snare Btm: always patched
-        pm.edits[10] = { 0, "Row 3, jack 2", -1 };         // Gtr 1 re-patched
+        pm.edits[10] = { 14, {}, -1 };                     // Gtr 1 re-patched into input 14
+        pm.edits[12] = { 16, {}, -1 };                     // ch 12 re-patched into input 16
+        pm.edits[11].gear = { "neve1073spx", "ua1176", "eqp1a" };   // Lead Vox: 1073 front end, 1176 > Pultec to the interface
+        pm.edits[9].gear = { "la2a" };                               // Bass DI through an LA-2A
         me.setPatch (pm);
     }
     run (me, lv, 70);
@@ -112,7 +146,7 @@ int main (int argc, char** argv)
     if (e == nullptr || e->currentPage() != DeskTwinEditor::mixerPage) return fail ("opens on mixer when a console is set");
     auto show = [&] (DeskTwinEditor::Page pg) { e->showPage (pg); for (int k = 0; k < 4; ++k) { feed (me, lv); me.tickForTest(); pump (30); } };
     show (DeskTwinEditor::mixerPage);
-    if (e->getStrips().data().size() != 16 || e->getStrips().inUseCount() != 12) return fail ("mixer shows every console channel");
+    if (e->getStrips().data().size() != 16 || e->getStrips().inUseCount() != 11) return fail ("mixer shows every console channel");
 
     if (argc > 1)
     {
@@ -120,6 +154,7 @@ int main (int argc, char** argv)
         save (*ed, pre + "-mixer.png");
         show (DeskTwinEditor::flowPage); save (*ed, pre + "-flow.png");
         show (DeskTwinEditor::patchPage); save (*ed, pre + "-patch.png");
+        e->patchBayPage().showBay (false); show (DeskTwinEditor::patchPage); save (*ed, pre + "-patchlist.png"); e->patchBayPage().showBay (true);
         show (DeskTwinEditor::consolePage); save (*ed, pre + "-console.png");
         show (DeskTwinEditor::inputPage); save (*ed, pre + "-input.png");
     }

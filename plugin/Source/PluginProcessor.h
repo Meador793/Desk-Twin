@@ -28,7 +28,12 @@ public:
 
     // Patch bay map. A layout fills every channel; per-channel edits override it.
     enum Normal { noBay = 0, normalled, halfNormalled, notNormalled };
-    struct PatchEdit { int input = 0; juce::String jack; int normal = -1; };  // 0 / empty / -1 = use the layout
+    struct PatchEdit
+    {
+        int input = 0; juce::String jack; int normal = -1;   // 0 / empty / -1 = use the layout
+        juce::StringArray gear;                               // outboard chain, in signal order (Gear.h ids)
+        bool isEmpty() const { return input <= 0 && jack.isEmpty() && normal < 0 && gear.isEmpty(); }
+    };
     struct Patch
     {
         int mode = noBay, perRow = 24, firstRow = 1, firstInput = 1;
@@ -38,7 +43,7 @@ public:
         juce::String toText() const;
         static Patch fromText (const juce::String&);
     };
-    struct PatchPoint { int input = 0; juce::String jack; int normal = noBay; };
+    struct PatchPoint { int input = 0; juce::String jack; int normal = noBay; juce::StringArray gear; };
     static PatchPoint patchFor (const Patch&, int ch);
     static juce::String normalName (int);
     static juce::String patchAdvice (const Verdict&, const PatchPoint&); // extra hint naming the patch point, or empty
