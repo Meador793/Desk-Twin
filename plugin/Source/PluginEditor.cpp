@@ -103,24 +103,26 @@ void DeskTwinLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, con
 }
 
 // ---------- mixer page ----------
-void MixerStrips::setData (const std::vector<DeskTwin::Strip>& mix, int deskChannels)
+void MixerStrips::setData (const std::vector<DeskTwin::Strip>& mix)
 {
-    int n = deskChannels;
-    for (auto& s : mix) n = juce::jmax (n, s.ch);
-    strips.assign ((size_t) n, DeskTwin::Strip());
-    linked = 0;
+    strips = mix;
+    inUse = 0;
     const auto now = juce::Time::getMillisecondCounter();
-    for (auto& s : mix)
+    for (auto& s : strips)
     {
-        if (s.ch < 1 || s.ch > n) continue;
-        strips[(size_t) s.ch - 1] = s; ++linked;
-        if (s.clip || s.peak > -0.5f) clipAt[s.ch] = now;
+        inUse += s.inUse ? 1 : 0;
         auto& h = hold[s.ch];
         if (s.peak >= h.first || now - h.second > 1500) h = { s.peak, now };
     }
-    for (int i = 0; i < n; ++i) if (strips[(size_t) i].ch == 0) strips[(size_t) i].ch = -(i + 1); // negative = no DeskTwin on it
-    setSize (juce::jmax (getParentWidth(), n * stripW + 8), getHeight());
+    setSize (juce::jmax (getParentWidth(), (int) strips.size() * stripW + 8), getHeight());
     repaint();
+}
+
+void MixerStrips::mouseUp (const juce::MouseEvent& e)
+{
+    // Click a name strip to name the channel.
+    const int i = (e.x - 4) / stripW;
+    if (i >= 0 && i < (int) strips.size() && e.y > getHeight() - 50 && onNameClicked) onNameClicked (strips[(size_t) i].ch);
 }
 
 void MixerStrips::paint (juce::Graphics& g)
@@ -128,7 +130,7 @@ void MixerStrips::paint (juce::Graphics& g)
     if (strips.empty())
     {
         g.setColour (dim); g.setFont (juce::FontOptions (15.0f));
-        g.drawFittedText ("Choose your console on the CONSOLE page,\nthen insert DeskTwin on each track you record from the desk.",
+        g.drawFittedText ("Choose your console on the CONSOLE page.\nDeskTwin then meters every channel from this one copy.",
                           getLocalBounds().reduced (20), juce::Justification::centred, 4);
         return;
     }
@@ -136,35 +138,31 @@ void MixerStrips::paint (juce::Graphics& g)
     for (size_t i = 0; i < strips.size(); ++i)
     {
         const auto& s = strips[i];
-        const bool active = s.ch > 0;
-        const int ch = active ? s.ch : -s.ch;
+        const bool active = s.connected;
+        const int ch = s.ch;
         auto r = juce::Rectangle<float> ((float) i * stripW + 4.0f, 2.0f, (float) stripW - 6.0f, (float) getHeight() - 4.0f);
 
         g.setGradientFill (juce::ColourGradient (juce::Colour (active ? 0xff30343c : 0xff23262c), r.getX(), r.getY(), juce::Colour (0xff1d1f24), r.getX(), r.getBottom(), false));
         g.fillRoundedRectangle (r, 6.0f);
-        if (s.mine)
-        {
-            g.setColour (amber.withAlpha (0.3f)); g.drawRoundedRectangle (r.expanded (1.5f), 7.0f, 3.0f);
-            g.setColour (amber); g.drawRoundedRectangle (r, 6.0f, 1.5f);
-        }
-        else { g.setColour (juce::Colour (0x55000000)); g.drawRoundedRectangle (r, 6.0f, 1.0f); }
+        g.setColour (juce::Colour (0x55000000)); g.drawRoundedRectangle (r, 6.0f, 1.0f);
 
         auto in = r.reduced (5.0f, 6.0f);
         auto badge = in.removeFromTop (20.0f);
-        g.setColour (s.mine ? amber : juce::Colour (active ? 0xff4a4f58 : 0xff33363d)); g.fillRoundedRectangle (badge, 4.0f);
-        g.setColour (s.mine ? juce::Colour (0xff1d1204) : active ? ink : dim); g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.setColour (juce::Colour (s.inUse ? 0xff4a4f58 : 0xff33363d)); g.fillRoundedRectangle (badge, 4.0f);
+        g.setColour (s.inUse ? ink : dim); g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
         g.drawText (juce::String (ch), badge, juce::Justification::centred);
 
         in.removeFromTop (5.0f);
-        const bool clipping = active && now - (clipAt.count (ch) ? clipAt.at (ch) : 0u) < 1500;
+        const bool clipping = active && s.clip;
         auto lamp = in.removeFromTop (7.0f).reduced (6.0f, 0.0f);
         g.setColour (clipping ? red : red.withAlpha (active ? 0.15f : 0.06f)); g.fillRoundedRectangle (lamp, 2.5f);
 
         auto name = in.removeFromBottom (40.0f);
         g.setColour (lcd); g.fillRoundedRectangle (name, 4.0f);
-        g.setColour (active && s.name.isNotEmpty() ? lcdText : lcdText.withAlpha (0.35f));
+        g.setColour (s.name.isNotEmpty() ? lcdText : lcdText.withAlpha (0.35f));
         g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 11.0f, juce::Font::bold));
-        g.drawFittedText (! active ? "NO PLUGIN" : s.name.isEmpty() ? "NO NAME" : s.name.toUpperCase(), name.reduced (3.0f).toNearestInt(), juce::Justification::centred, 3, 0.8f);
+        g.drawFittedText (s.name.isNotEmpty() ? s.name.toUpperCase() : ! active ? "NO INPUT" : "IN " + juce::String (s.input),
+                          name.reduced (3.0f).toNearestInt(), juce::Justification::centred, 3, 0.8f);
 
         auto pk = in.removeFromBottom (16.0f);
         const float h = active && hold.count (ch) ? hold.at (ch).first : -120.0f;
@@ -178,12 +176,14 @@ void MixerStrips::paint (juce::Graphics& g)
 // ---------- signal-flow page ----------
 void FlowView::setData (const std::vector<DeskTwin::Strip>& mix, const juce::String& deskName, const DeskTwin::Patch& p)
 {
-    strips = mix;
+    strips.clear();
+    unused = 0;
+    for (auto& s : mix) { if (s.inUse) strips.push_back (s); else ++unused; }   // only channels in use
     patch = p;
     std::stable_sort (strips.begin(), strips.end(), [] (const DeskTwin::Strip& a, const DeskTwin::Strip& b)
                       { return DeskTwin::judge (a).level > DeskTwin::judge (b).level; });
     desk = deskName;
-    setSize (getParentWidth(), mapH + juce::jmax (1, (int) strips.size()) * laneH + 10);
+    setSize (getParentWidth(), mapH + juce::jmax (1, (int) strips.size()) * laneH + 40);
     repaint();
 }
 
@@ -197,8 +197,9 @@ void FlowView::paint (juce::Graphics& g)
         for (int k = 0; k < 5; ++k) worst[k] = juce::jmax (worst[k], 0);
         if (v.node >= 0) { worst[v.node] = juce::jmax (worst[v.node], v.level); if (v.level > 0) ++count[v.node]; }
     }
-    const juce::String titles[5] { "SOURCES", "CONSOLE", "ROUTING", "INTERFACE", "DAW" };
-    const juce::String names[5] { "Mics & instruments", desk.isNotEmpty() ? desk : juce::String ("Your console"), "Buses & direct outs", "Audio interface", "Tracks with DeskTwin" };
+    const juce::String titles[5] { "SOURCES", "CONSOLE", "OUTPUTS", "PATCH BAY", "INTERFACE" };
+    const juce::String names[5] { "Mics & instruments", desk.isNotEmpty() ? desk : juce::String ("Your console"), "Buses & direct outs",
+                                  patch.mode == DeskTwin::noBay ? juce::String ("Wired direct") : DeskTwin::normalName (patch.mode), "Audio interface inputs" };
     const int nodeOfBlock[5] { 0, 1, 2, 3, 4 };
     const float bw = ((float) getWidth() - 4 * 26.0f) / 5.0f;
     for (int k = 0; k < 5; ++k)
@@ -237,12 +238,12 @@ void FlowView::paint (juce::Graphics& g)
     if (strips.empty())
     {
         g.setColour (dim); g.setFont (juce::FontOptions (14.0f));
-        g.drawFittedText ("Insert DeskTwin on the tracks you record from the desk and play some signal. Each track gets a lane here, live, with problems listed first.",
+        g.drawFittedText ("Play or talk into your sources. Every channel that gets signal (or that you name) gets a lane here, live, with problems listed first.",
                           juce::Rectangle<int> (0, mapH, getWidth(), laneH).reduced (10), juce::Justification::centredLeft, 3);
         return;
     }
 
-    // One lane per linked track.
+    // One lane per channel in use.
     const auto& nodes = DeskTwin::flowNodes();
     float y = (float) mapH;
     for (auto& s : strips)
@@ -272,7 +273,7 @@ void FlowView::paint (juce::Graphics& g)
             g.setColour (juce::Colour (0xff1d1f24)); g.fillRoundedRectangle (n, 6.0f);
             g.setColour (col); g.drawRoundedRectangle (n, 6.0f, 1.8f);
             g.setColour (ink); g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-            g.drawText (k == 4 ? (s.name.isNotEmpty() ? s.name : nodes[k]) : nodes[k], n.reduced (6.0f, 0.0f), juce::Justification::centredLeft, true);
+            g.drawText (k == 4 ? "Input " + juce::String (s.input) : k == 3 && patch.mode == DeskTwin::noBay ? juce::String ("Direct") : nodes[k], n.reduced (6.0f, 0.0f), juce::Justification::centredLeft, true);
             if (k < 4) { g.setColour (past || (dead && k >= v.node) ? grey : col); g.fillRect (n.getRight(), n.getCentreY() - 1.5f, 18.0f, 3.0f); }
         }
         in.removeFromTop (5.0f);
@@ -289,8 +290,14 @@ void FlowView::paint (juce::Graphics& g)
         else
         {
             g.setColour (dim);
-            g.drawText ("Peak " + juce::String (s.peak3, 1) + " dBFS over the last 3 seconds. Signal reaches this track cleanly.", in, juce::Justification::topLeft);
+            g.drawText ("Peak " + juce::String (s.peak3, 1) + " dBFS over the last 3 seconds. Signal reaches interface input " + juce::String (s.input) + " cleanly.", in, juce::Justification::topLeft);
         }
+    }
+    if (unused > 0)
+    {
+        g.setColour (dim); g.setFont (juce::FontOptions (12.5f));
+        g.drawText (juce::String (unused) + " more channel" + (unused == 1 ? "" : "s") + " not in use (no signal yet, no name). They appear here as soon as they get signal.",
+                    juce::Rectangle<float> (0.0f, y, (float) getWidth(), 24.0f), juce::Justification::left);
     }
 }
 
@@ -347,16 +354,17 @@ void PatchBayPage::rebuildRows()
         r->chLabel.setText ("Ch " + juce::String (ch), juce::dontSendNotification);
         r->chLabel.setColour (juce::Label::textColourId, ink);
         r->chLabel.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-        r->track.setColour (juce::Label::textColourId, dim);
-        r->track.setFont (juce::FontOptions (13.0f));
-        styleEditor (r->jack); styleEditor (r->input);
+        styleEditor (r->name); styleEditor (r->jack); styleEditor (r->input);
+        r->name.setInputRestrictions (40);
+        r->name.setTextToShowWhenEmpty ("Name", dim);
+        r->name.onTextChange = [this, ch, n = &r->name] { proc.setChannelName (ch, n->getText()); };
         r->input.setInputRestrictions (3, "0123456789");
         r->jack.setInputRestrictions (24);
         r->normal.addItemList ({ "Same as setup", "No patch bay", "Normalled", "Half-normalled", "Not normalled" }, 1);
         r->jack.onTextChange = [this] { commit(); };
         r->input.onTextChange = [this] { commit(); };
         r->normal.onChange = [this] { commit(); };
-        for (juce::Component* c : { (juce::Component*) &r->chLabel, (juce::Component*) &r->track, (juce::Component*) &r->jack, (juce::Component*) &r->input, (juce::Component*) &r->normal })
+        for (juce::Component* c : { (juce::Component*) &r->chLabel, (juce::Component*) &r->name, (juce::Component*) &r->jack, (juce::Component*) &r->input, (juce::Component*) &r->normal })
             r->addAndMakeVisible (c);
         list.addAndMakeVisible (*r);
         rows.push_back (std::move (r));
@@ -417,14 +425,9 @@ void PatchBayPage::refresh()
 {
     if (shownChannels != (proc.getDesk().isSet() ? proc.getDesk().ch : 24)) { rebuildRows(); shownRev = -1; }
     if (shownRev != proc.getPatch().rev) { shownRev = proc.getPatch().rev; loadFromPatch(); }
-    std::map<int, juce::String> names;
-    for (auto& st : proc.getMixer()) names[st.ch] = st.name.isNotEmpty() ? st.name : juce::String ("(no name)");
     for (auto& r : rows)
-    {
-        const auto it = names.find (r->ch);
-        r->track.setText (it != names.end() ? it->second : juce::String ("no DeskTwin"), juce::dontSendNotification);
-        r->track.setAlpha (it != names.end() ? 1.0f : 0.5f);
-    }
+        if (! r->name.hasKeyboardFocus (true) && r->name.getText() != proc.getChannelName (r->ch))
+            r->name.setText (proc.getChannelName (r->ch), false);
 }
 
 void PatchBayPage::paint (juce::Graphics& g)
@@ -440,7 +443,7 @@ void PatchBayPage::paint (juce::Graphics& g)
     g.setColour (dim); g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
     const int y = setupH - 18;
     g.drawText ("CHANNEL", 6, y, 80, 14, juce::Justification::left);
-    g.drawText ("TRACK", 76, y, 150, 14, juce::Justification::left);
+    g.drawText ("NAME", 76, y, 150, 14, juce::Justification::left);
     g.drawText ("PATCH POINT", 236, y, 200, 14, juce::Justification::left);
     g.drawText ("INTERFACE INPUT", 452, y, 120, 14, juce::Justification::left);
     g.drawText ("NORMALLING", 580, y, 160, 14, juce::Justification::left);
@@ -461,7 +464,7 @@ void PatchBayPage::resized()
 void PatchBayPage::Row::resized()
 {
     chLabel.setBounds (2, 3, 70, 24);
-    track.setBounds (72, 3, 160, 24);
+    name.setBounds (72, 3, 156, 24);
     jack.setBounds (236, 3, 204, 24);
     input.setBounds (452, 3, 116, 24);
     normal.setBounds (580, 3, 180, 24);
@@ -471,7 +474,7 @@ void PatchBayPage::Row::resized()
 juce::Colour DeskTwinEditor::meterColour (bool clipping) { return clipping ? red : green; }
 
 DeskTwinEditor::DeskTwinEditor (DeskTwin& p)
-    : AudioProcessorEditor (p), proc (p), attach (*p.deskChannel, channel)
+    : AudioProcessorEditor (p), proc (p)
 {
     setLookAndFeel (&look);
     for (int i = 0; i < numTabs; ++i)
@@ -485,27 +488,19 @@ DeskTwinEditor::DeskTwinEditor (DeskTwin& p)
     mixView.setScrollBarsShown (false, true);
     mixView.setScrollBarThickness (8);
     addChildComponent (mixView);
+    strips.onNameClicked = [this] (int ch) { renameChannel (ch); };
     flowViewport.setViewedComponent (&flow, false);
     flowViewport.setScrollBarsShown (true, false);
     flowViewport.setScrollBarThickness (8);
     addChildComponent (flowViewport);
     addChildComponent (patchBay);
 
-    channel.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
-    channel.textFromValueFunction = [] (double v) { return v < 0.5 ? juce::String ("Auto") : "Ch " + juce::String ((int) v); };
-    channel.valueFromTextFunction = [] (const juce::String& t) { return (double) t.retainCharacters ("0123456789").getIntValue(); };
-    channel.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 90, 22);
-    addChildComponent (channel);
-
-    // For hosts that don't pass track names to plug-ins (e.g. Studio One).
-    manualName.setTextToShowWhenEmpty ("Type the track name here", dim);
-    manualName.setText (p.getManualName(), false);
-    manualName.setFont (juce::FontOptions (15.0f));
-    manualName.setColour (juce::TextEditor::backgroundColourId, lcd);
-    manualName.setColour (juce::TextEditor::textColourId, lcdText);
-    manualName.setColour (juce::TextEditor::outlineColourId, lcdText.withAlpha (0.3f));
-    manualName.onTextChange = [this] { proc.setManualName (manualName.getText()); };
-    addChildComponent (manualName);
+    // Input page: where DeskTwin listens.
+    useInterface.onClick = [this] { proc.setSource (DeskTwin::interfaceSource); showPage (inputPage); };
+    useTrack.onClick = [this] { proc.setSource (DeskTwin::trackSource); showPage (inputPage); };
+    deviceSelector.setColour (juce::Label::textColourId, ink);
+    for (juce::Component* c : { (juce::Component*) &useInterface, (juce::Component*) &useTrack, (juce::Component*) &deviceSelector })
+        addChildComponent (c);
 
     // Console picker.
     juce::StringArray makers;
@@ -578,8 +573,11 @@ void DeskTwinEditor::showPage (Page p)
     patchBay.setVisible (p == patchPage);
     mixView.setVisible (p == mixerPage);
     flowViewport.setVisible (p == flowPage);
-    channel.setVisible (p == trackPage);
-    manualName.setVisible (p == trackPage && ! proc.hostSendsName());
+    const bool iface = proc.getSource() == DeskTwin::interfaceSource;
+    useInterface.setToggleState (iface, juce::dontSendNotification);
+    useTrack.setToggleState (! iface, juce::dontSendNotification);
+    useInterface.setVisible (p == inputPage); useTrack.setVisible (p == inputPage);
+    deviceSelector.setVisible (p == inputPage && iface);
     for (juce::Component* c : { (juce::Component*) &maker, (juce::Component*) &model, (juce::Component*) &size, (juce::Component*) &customCh,
                                 (juce::Component*) &useConsole, (juce::Component*) &useCustom })
         c->setVisible (p == consolePage);
@@ -588,17 +586,24 @@ void DeskTwinEditor::showPage (Page p)
 
 void DeskTwinEditor::timerCallback()
 {
-    const auto now = juce::Time::getMillisecondCounter();
-    const float pk = proc.getLastPeakDb();
-    shown = juce::jmax (pk, shown - 1.2f);
-    if (pk >= hold || now - holdAt > 1500) { hold = pk; holdAt = now; }
-    if (pk > -0.5f) clipAt = now;
     hue = std::fmod (hue + 0.002f, 1.0f);
-    if (page == mixerPage) strips.setData (proc.getMixer(), proc.getDesk().ch);
+    if (page == mixerPage) strips.setData (proc.getMixer());
     if (page == flowPage) flow.setData (proc.getMixer(), proc.getDesk().name, proc.getPatch());
     if (page == patchPage) patchBay.refresh();
-    if (page == trackPage) manualName.setVisible (! proc.hostSendsName());
     repaint();
+}
+
+void DeskTwinEditor::renameChannel (int ch)
+{
+    auto* w = new juce::AlertWindow ("Name channel " + juce::String (ch), "What's on this channel? (e.g. Kick In)", juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("name", proc.getChannelName (ch));
+    w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<DeskTwinEditor> safe (this);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w, ch] (int r)
+    {
+        if (r == 1 && safe != nullptr) safe->proc.setChannelName (ch, w->getTextEditorContents ("name"));
+    }), true);
 }
 
 juce::Rectangle<float> DeskTwinEditor::faceArea() const
@@ -662,15 +667,14 @@ void DeskTwinEditor::paint (juce::Graphics& g)
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffd27a), title.getX(), 0, amber, title.getX() + 120, 0, false));
     g.drawText ("DeskTwin", title, juce::Justification::centredLeft);
 
-    // Link lamp: how many DeskTwin copies are sharing this console.
-    const bool on = proc.linked();
-    const int n = (int) proc.getMixer().size();
-    auto lamp = title.removeFromRight (120.0f);
+    // Input lamp: is audio arriving from the interface / track?
+    const bool on = proc.receiving();
+    auto lamp = title.removeFromRight (150.0f);
     auto dot = lamp.removeFromRight (12.0f).withSizeKeepingCentre (10.0f, 10.0f);
     if (on) { g.setColour (green.withAlpha (0.35f)); g.fillEllipse (dot.expanded (4.0f)); }
     g.setColour (on ? green : grey); g.fillEllipse (dot);
     g.setColour (dim); g.setFont (juce::FontOptions (12.0f));
-    g.drawText (on ? juce::String (n) + " TRACK" + (n == 1 ? "" : "S") + " LINKED" : "CONNECTING", lamp.withTrimmedRight (6.0f), juce::Justification::centredRight);
+    g.drawText (on ? juce::String (proc.getNumInputs()) + " INPUTS LIVE" : "NO AUDIO", lamp.withTrimmedRight (6.0f), juce::Justification::centredRight);
 
     auto body = inner.withTrimmedTop (6.0f);
     if (page == mixerPage)
@@ -678,49 +682,43 @@ void DeskTwinEditor::paint (juce::Graphics& g)
         const auto& d = proc.getDesk();
         g.setColour (dim); g.setFont (juce::FontOptions (13.0f));
         g.drawText ((d.isSet() ? d.name + "  ·  " + juce::String (d.ch) + " channels" : juce::String ("No console chosen yet"))
-                        + "  ·  " + juce::String (strips.linkedCount()) + " with DeskTwin  ·  new tracks appear here as soon as you insert DeskTwin on them",
+                        + "  ·  " + juce::String (strips.inUseCount()) + " in use  ·  channels light up as soon as they get signal  ·  click a name to rename",
                     body.removeFromTop (22.0f), juce::Justification::centredLeft);
     }
     else if (page == flowPage)
     {
         g.setColour (dim); g.setFont (juce::FontOptions (13.0f));
-        g.drawText ("Live: follows your signal from left to right on every track with DeskTwin. Play or talk into each source to check it.",
+        g.drawText ("Live: follows your signal from left to right on every channel in use. Play or talk into each source to check it.",
                     body.removeFromTop (22.0f), juce::Justification::centredLeft);
     }
-    else if (page == trackPage) paintTrackPage (g, body);
+    else if (page == inputPage) paintInputPage (g, body);
     else if (page == consolePage) paintConsolePage (g, body);
     else
     {
         g.setColour (dim); g.setFont (juce::FontOptions (13.0f));
-        g.drawText ("Map your patch bay once and Signal Flow names the exact jack and interface input to check. Shared by every DeskTwin in the session.",
+        g.drawText ("Map your patch bay once and Signal Flow names the exact jack and interface input to check. Saved with your session.",
                     body.removeFromTop (22.0f), juce::Justification::centredLeft);
     }
 }
 
-void DeskTwinEditor::paintTrackPage (juce::Graphics& g, juce::Rectangle<float> page)
+void DeskTwinEditor::paintInputPage (juce::Graphics& g, juce::Rectangle<float> page)
 {
-    auto strip = page.removeFromTop (40.0f).withTrimmedRight (90.0f);
-    g.setColour (lcd); g.fillRoundedRectangle (strip, 5.0f);
-    g.setColour (lcdText.withAlpha (0.25f)); g.drawRoundedRectangle (strip, 5.0f, 1.0f);
-    const auto name = proc.getTrackName();
-    g.setColour (name.isEmpty() ? lcdText.withAlpha (0.45f) : lcdText);
-    g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 18.0f, juce::Font::bold));
-    g.drawText (name.isEmpty() ? "NO TRACK NAME FROM HOST" : name.toUpperCase(), strip.reduced (12.0f, 0.0f), juce::Justification::centredLeft, true);
-
-    g.setColour (dim); g.setFont (juce::FontOptions (12.0f));
-    g.drawText ("DESK CHANNEL", juce::Rectangle<float> (page.getX(), page.getY() + 14.0f, 170.0f, 16.0f), juce::Justification::centred);
-    g.drawText ("Set the desk channel this track records from, or leave it on Auto.", juce::Rectangle<float> (page.getX() + 200.0f, page.getY() + 60.0f, 420.0f, 40.0f), juce::Justification::topLeft);
-    if (! proc.hostSendsName())
-        g.drawFittedText ("Your DAW doesn't pass track names to plug-ins (Studio One is one that doesn't). Type the name below.",
-                          juce::Rectangle<int> ((int) page.getX() + 200, (int) page.getY() + 110, 460, 40), juce::Justification::topLeft, 3);
-
-    const bool clipping = juce::Time::getMillisecondCounter() - clipAt < 1500;
-    auto meter = juce::Rectangle<float> (getWidth() - cheek - 4.0f - 22.0f - 44.0f, faceArea().getY() + 70.0f, 28.0f, faceArea().getHeight() - 104.0f);
-    auto clipLamp = juce::Rectangle<float> (meter.getX(), meter.getY() - 18.0f, meter.getWidth(), 10.0f);
-    g.setColour (clipping ? red : red.withAlpha (0.15f)); g.fillRoundedRectangle (clipLamp, 3.0f);
-    ledMeter (g, meter, shown, hold, clipping, 30);
-    g.setColour (clipping ? red : dim); g.setFont (juce::FontOptions (11.0f));
-    g.drawText (hold > -60.0f ? juce::String (hold, 1) : juce::String ("-inf"), juce::Rectangle<float> (meter.getX() - 14.0f, meter.getBottom() + 5.0f, 56.0f, 14.0f), juce::Justification::centred);
+    const bool iface = proc.getSource() == DeskTwin::interfaceSource;
+    g.setColour (ink); g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
+    g.drawText ("Where should DeskTwin listen?", page.removeFromTop (30.0f), juce::Justification::centredLeft);
+    page.removeFromTop (46.0f);   // the two buttons
+    auto status = page.removeFromTop (26.0f);
+    g.setColour (proc.receiving() ? green : amberWarn); g.fillEllipse (status.removeFromLeft (12.0f).withSizeKeepingCentre (10.0f, 10.0f));
+    g.setColour (ink); g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+    g.drawFittedText (proc.getInputStatus(), status.withTrimmedLeft (8.0f).toNearestInt(), juce::Justification::centredLeft, 2);
+    g.setColour (dim); g.setFont (juce::FontOptions (13.5f));
+    if (iface)
+        g.drawFittedText ("DeskTwin opens your interface's inputs alongside your DAW. Pick the interface your console feeds. On Windows use \"Windows Audio\"; it can share the interface with your DAW.",
+                          page.removeFromTop (38.0f).toNearestInt(), juce::Justification::topLeft, 2);
+    else
+        g.drawFittedText ("Make this DeskTwin's track as wide as your console (REAPER: up to 64 channels; Pro Tools: up to 16) and route your interface inputs into it in order: "
+                          "input 1 to channel 1, input 2 to channel 2, and so on. Every channel of the track is metered. Use this if your DAW keeps the interface to itself, as Pro Tools often does.",
+                          page.removeFromTop (80.0f).toNearestInt(), juce::Justification::topLeft, 4);
 }
 
 void DeskTwinEditor::paintConsolePage (juce::Graphics& g, juce::Rectangle<float> page)
@@ -730,7 +728,7 @@ void DeskTwinEditor::paintConsolePage (juce::Graphics& g, juce::Rectangle<float>
     g.drawText (d.isSet() ? "Your console: " + d.name + " (" + juce::String (d.ch) + " channels)" : juce::String ("Which mixer are you connecting to?"),
                 page.removeFromTop (30.0f), juce::Justification::centredLeft);
     g.setColour (dim); g.setFont (juce::FontOptions (13.5f));
-    g.drawFittedText ("Pick your model and frame size, or enter any channel count. Every DeskTwin in this session uses the same console, and you can switch it any time.",
+    g.drawFittedText ("Pick your model and frame size, or enter any channel count. You can switch it any time.",
                       page.removeFromTop (40.0f).toNearestInt(), juce::Justification::topLeft, 2);
     g.setColour (dim); g.setFont (juce::FontOptions (12.0f));
     g.drawText ("MAKER", juce::Rectangle<float> (page.getX(), page.getY() + 8.0f, 200.0f, 14.0f), juce::Justification::left);
@@ -754,8 +752,10 @@ void DeskTwinEditor::resized()
     patchBay.setBounds (body);
     flow.setSize (flowViewport.getWidth() - 10, juce::jmax (flow.getHeight(), flowViewport.getHeight()));
 
-    channel.setBounds (face.getX() + 22, face.getY() + 14 + 30 + 8 + 40 + 34, 170, 170);
-    manualName.setBounds (face.getX() + 22 + 200, face.getY() + 14 + 30 + 8 + 160, 360, 30);
+    const int ix = face.getX() + 22, iy = face.getY() + 14 + 30 + 6 + 30 + 8;
+    useInterface.setBounds (ix, iy, 220, 36);
+    useTrack.setBounds (ix + 232, iy, 240, 36);
+    deviceSelector.setBounds (ix - 30, iy + 108, 640, face.getBottom() - (iy + 108) - 12);
 
     const int cx = face.getX() + 22, cy = face.getY() + 14 + 30 + 6 + 30 + 40 + 26;
     maker.setBounds (cx, cy, 240, 32);

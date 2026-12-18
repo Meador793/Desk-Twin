@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DeskTwin · Your analog console, mirrored in software</title>
-<meta name="description" content="DeskTwin is a VST3/AU plug-in for analog consoles: a full-console mixer with live meters and DAW track names, and a live signal-flow map. Free and open source, Mac and Windows.">
+<meta name="description" content="DeskTwin is a VST3/AU plug-in for analog consoles: one copy meters every channel of your console, with a live signal-flow map and patch bay map. Free and open source, Mac and Windows.">
 <meta property="og:title" content="DeskTwin · Your analog console, mirrored in software">
 <meta property="og:description" content="A plug-in mixer of your whole console with live meters and a signal-flow map, for SSL, Neve, API, Audient, Trident and more. Free and open source.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -61,15 +61,15 @@ nav .btn{min-height:40px;padding:0 16px}
 <section class="preview" aria-label="Plugin preview" style="border-top:0"><div class="wrap">
   <div class="head"><h2>The DeskTwin plug-in</h2><p>Rendered from the real build with test signals.</p></div>
   <div class="shots" id="shots" tabindex="0">
-    <figure><img src="images/mixer.jpg" width="1800" height="1000" alt="Mixer page: wood side cheeks, brushed faceplate, amber tabs and one strip per console channel with green LED meters, a red clipping meter on Bass DI, and backlit track names"><figcaption><b>Mixer.</b> Every console channel, live meters that turn red on clipping, and your DAW's track names.</figcaption></figure>
-    <figure><img src="images/flow.jpg" width="1800" height="1000" alt="Signal Flow page: five blocks from sources to console to routing to interface to DAW, then lanes per track marking where the signal stops" loading="lazy"><figcaption><b>Signal Flow troubleshooting.</b> The whole setup at a glance, with each track's chain and exactly where the signal stops.</figcaption></figure>
+    <figure><img src="images/mixer.jpg" width="1800" height="1000" alt="Mixer page: wood side cheeks, brushed faceplate, amber tabs and one strip per console channel with green LED meters, a red clipping meter on Bass DI, and backlit channel names"><figcaption><b>Mixer.</b> Every console channel from one copy, with live meters that turn red on clipping.</figcaption></figure>
+    <figure><img src="images/flow.jpg" width="1800" height="1000" alt="Signal Flow page: five blocks from sources to console to routing to interface to DAW, then lanes per channel marking where the signal stops" loading="lazy"><figcaption><b>Signal Flow troubleshooting.</b> The whole setup at a glance, with each channel's chain and exactly where the signal stops.</figcaption></figure>
     <figure><img src="images/patch.jpg" width="1800" height="1000" alt="Patch Bay page: four quick-setup choices (wiring, jacks per row, starting row, starting interface input) and a list of every channel with its patch point, interface input and normalling" loading="lazy"><figcaption><b>Patch Bay.</b> Map your patch bay in four choices, then Signal Flow names the exact jack and interface input to check.</figcaption></figure>
-    <figure><img src="images/track.jpg" width="1800" height="1000" alt="This Track page: backlit track name, silver desk-channel knob and a tall LED meter" loading="lazy"><figcaption><b>This Track.</b> Pick the desk channel with the silver knob, or leave it on Auto.</figcaption></figure>
+    <figure><img src="images/input.jpg" width="1800" height="1000" alt="Input page: choose between listening to the audio interface or to this track's channels, with a live status line" loading="lazy"><figcaption><b>Input.</b> Listen to your audio interface, or to one wide track in DAWs that keep the interface to themselves.</figcaption></figure>
     <figure><img src="images/console.jpg" width="1800" height="1000" alt="Console page: maker, model and frame size pickers, plus a custom channel count" loading="lazy"><figcaption><b>Console.</b> Choose from 36 analog desks or enter any channel count.</figcaption></figure>
   </div>
   <div class="ctrl">
     <button id="prev" aria-label="Previous picture">‹</button>
-    <button data-i="0" aria-current="true">Mixer</button><button data-i="1">Signal Flow</button><button data-i="2">Patch Bay</button><button data-i="3">This Track</button><button data-i="4">Console</button>
+    <button data-i="0" aria-current="true">Mixer</button><button data-i="1">Signal Flow</button><button data-i="2">Patch Bay</button><button data-i="3">Input</button><button data-i="4">Console</button>
     <button id="next" aria-label="Next picture">›</button>
     <span class="sp"></span>
     <a class="btn buy" href="https://github.com/Meador793/Desk-Twin/releases/latest">Download free</a>
@@ -110,7 +110,7 @@ nav .btn{min-height:40px;padding:0 16px}
 <header class="hero" id="top"><div class="wrap">
   <div>
     <h1>Your analog desk, <em>mirrored</em> in your DAW.</h1>
-    <p>DeskTwin is a plug-in you put on each track you record from the console. Together they show every channel of your desk with live meters and your DAW’s track names, and a signal-flow map tells you exactly where the signal stopped when something goes quiet.</p>
+    <p>DeskTwin is a plug-in you insert once. It listens to your audio interface and shows every channel of your desk with live meters, and a signal-flow map tells you exactly where the signal stopped when something goes quiet.</p>
     <div class="cta"><a class="btn buy" href="https://github.com/Meador793/Desk-Twin/releases/latest">Download DeskTwin free</a><a class="btn" href="https://github.com/Meador793/Desk-Twin">View the code on GitHub</a></div>
     <div class="plat">VST3 &amp; AU · Mac (Apple Silicon &amp; Intel) and Windows · Pro Tools AAX coming · Free &amp; open source</div>
   </div>
@@ -144,11 +144,11 @@ section .lead{color:var(--dim);max-width:44em;margin:0 0 34px}
 </style>
 <section id="features"><div class="wrap">
   <h2>Everything your desk can’t tell you.</h2>
-  <p class="lead">Analog consoles sound incredible but can’t see your session. DeskTwin gives yours a view of every track, a set of ears on every channel, and a troubleshooter.</p>
+  <p class="lead">Analog consoles sound incredible but can’t see your session. DeskTwin gives yours a set of ears on every channel, and a troubleshooter.</p>
     <div class="feat">
-    <div class="card"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 20V10M9 20V4M14 20v-7M19 20v-11"/></svg></div><h3>The whole console, live</h3><p>Every channel of your desk on one mixer page, with LED meters that stay green and turn red when a track clips, peak hold and your DAW’s track names.</p></div>
-    <div class="card"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></div><h3>Follows your session</h3><p>Add a track mid-session, insert DeskTwin, and it appears on every copy’s mixer straight away. Track names come from your DAW automatically, with a name box for Studio One.</p></div>
-    <div class="card"><div class="ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6"/></svg></div><h3>Signal-flow map</h3><p>Mic to console to routing to interface to DAW, drawn live for every track. It finds no signal, low or hot levels, clipping, mains hum and DC offset, and marks exactly where the signal stops.</p></div>
+    <div class="card"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 20V10M9 20V4M14 20v-7M19 20v-11"/></svg></div><h3>The whole console, live</h3><p>Every channel of your desk on one mixer page, with LED meters that stay green and turn red when a channel clips, peak hold and backlit channel names.</p></div>
+    <div class="card"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></div><h3>Follows your session</h3><p>Plug in a new source mid-session and its channel lights up the moment signal arrives. No setup per track. Click a channel to name it.</p></div>
+    <div class="card"><div class="ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3M8 11h6"/></svg></div><h3>Signal-flow map</h3><p>Mic to console to outputs to patch bay to interface, drawn live for every channel in use. It finds no signal, low or hot levels, clipping, mains hum and DC offset, and marks exactly where the signal stops.</p></div>
     <div class="card"><div class="ico"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M12 13l2-2"/></svg></div><h3>Pick your console</h3><p>Choose from 36 analog desks or enter any channel count. Nothing is assumed; you can swap consoles any time and every DeskTwin in the session follows.</p></div>
   </div>
 </div></section>
@@ -179,8 +179,8 @@ section .lead{color:var(--dim);max-width:44em;margin:0 0 34px}
   <p class="lead">No hardware, no extra app and no rewiring. DeskTwin lives in your DAW.</p>
   <div class="steps">
     <div class="step"><h3>Install the plug-in</h3><p>VST3 for most DAWs, AU for Logic Pro and GarageBand. One Mac download runs on Apple Silicon and Intel.</p></div>
-    <div class="step"><h3>Insert it on your tracks</h3><p>Put DeskTwin in the first insert slot of each audio track you record from the desk. Not on the master, instrument or bus tracks. Names and levels flow in on their own.</p></div>
-    <div class="step"><h3>Choose your console</h3><p>Pick your desk on the Console page once. Every copy shares it, and the mixer and signal-flow map fill in.</p></div>
+    <div class="step"><h3>Insert it once</h3><p>Put DeskTwin on any one track. On its Input page pick your audio interface, or route your inputs into its track if your DAW keeps the interface to itself.</p></div>
+    <div class="step"><h3>Choose your console</h3><p>Pick your desk on the Console page and the mixer and signal-flow map fill in. Name channels by clicking them.</p></div>
   </div>
 </div></section>
 
@@ -222,10 +222,10 @@ details p{margin:0 0 16px;color:var(--dim)}
 <section id="faq"><div class="wrap faq">
   <h2>Questions</h2>
   <details><summary>Which file works in my DAW?</summary><p><b>Logic Pro and GarageBand</b> use the AU, because they don’t load VST3. <b>Cubase, Nuendo, Ableton Live, FL Studio, REAPER, Studio One and Digital Performer</b> use VST3 (or AU on Mac). <b>Bitwig</b> uses VST3, since it has no AU support. <b>Pro Tools</b> needs AAX, which is coming once Avid’s plug-in signing is complete. There’s no VST2 version, because Steinberg no longer licenses it and Cubase 14 switches VST2 off by default.</p></details>
-  <details><summary>Can DeskTwin move my faders or change the desk?</summary><p>No. Analog consoles can’t be controlled remotely. DeskTwin listens to what reaches each DAW track and shows it against your console’s channels.</p></details>
-  <details><summary>Will it pick up tracks I add in the middle of a session?</summary><p>Yes. Insert DeskTwin on the new track and it shows up on every copy’s mixer right away. Remove a track and its channel frees up.</p></details>
-  <details><summary>My DAW doesn’t show the track name.</summary><p>Most DAWs pass track names to plug-ins automatically. Studio One is the main exception: type the name on the This Track page.</p></details>
-  <details><summary>Why does my Mac or PC warn me the first time?</summary><p>DeskTwin isn’t yet signed with Apple or Microsoft developer certificates. Your download includes the one-time steps for each system.</p></details>
+  <details><summary>Can DeskTwin move my faders or change the desk?</summary><p>No. Analog consoles can’t be controlled remotely. DeskTwin listens to what reaches your interface and shows it against your console’s channels.</p></details>
+  <details><summary>Will it pick up sources I add in the middle of a session?</summary><p>Yes. A channel appears on the mixer and the signal-flow map as soon as signal reaches it. Nothing to insert or set up.</p></details>
+  <details><summary>Do I need one DeskTwin per track?</summary><p>No, just one. It reads your interface directly. If your DAW won’t share the interface (Pro Tools often won’t), route your inputs into one wide track and choose “This track’s channels” on the Input page.</p></details>
+  <details><summary>Why does my PC warn me the first time?</summary><p>The Mac version is signed and notarized by Apple. The Windows version isn’t signed yet, so Windows may show a SmartScreen warning: click “More info”, then “Run anyway”.</p></details>
   <details><summary>Is it really free?</summary><p>Yes. DeskTwin is open source under the AGPL-3.0: free to use, and the code is on <a href="https://github.com/Meador793/Desk-Twin" style="color:var(--acc2)">GitHub</a> for anyone to read, improve or build. No account, no subscription.</p></details>
   <details><summary>I need help or something isn’t working.</summary><p>Email <a href="mailto:bencloudsolutions@gmail.com">bencloudsolutions@gmail.com</a> with your DAW, your console and what you’re seeing.</p></details>
 </div></section>

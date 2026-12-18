@@ -16,19 +16,21 @@ class MixerStrips final : public juce::Component
 {
 public:
     static constexpr int stripW = 58;
-    void setData (const std::vector<DeskTwin::Strip>&, int deskChannels);
+    void setData (const std::vector<DeskTwin::Strip>&);
     void paint (juce::Graphics&) override;
-    int linkedCount() const { return linked; }
+    void mouseUp (const juce::MouseEvent&) override;
+    int inUseCount() const { return inUse; }
     const std::vector<DeskTwin::Strip>& data() const { return strips; }
+    std::function<void (int ch)> onNameClicked;
 
 private:
-    std::vector<DeskTwin::Strip> strips; // indexed by channel - 1; empty name + ch 0 = no plugin
-    int linked = 0;
+    std::vector<DeskTwin::Strip> strips; // indexed by channel - 1
+    int inUse = 0;
     std::map<int, juce::uint32> clipAt;
     std::map<int, std::pair<float, juce::uint32>> hold;
 };
 
-// Signal-flow page: the whole setup as five blocks, then one lane per linked track, problems first.
+// Signal-flow page: the whole setup as five blocks, then one lane per channel in use, problems first.
 class FlowView final : public juce::Component
 {
 public:
@@ -39,6 +41,7 @@ public:
 private:
     std::vector<DeskTwin::Strip> strips;
     juce::String desk;
+    int unused = 0;
     DeskTwin::Patch patch;
 };
 
@@ -57,8 +60,8 @@ private:
     struct Row final : public juce::Component
     {
         int ch = 0;
-        juce::Label chLabel, track;
-        juce::TextEditor jack, input;
+        juce::Label chLabel;
+        juce::TextEditor name, jack, input;
         juce::ComboBox normal;
         void resized() override;
     };
@@ -88,7 +91,7 @@ public:
     void resized() override;
 
     static juce::Colour meterColour (bool clipping); // red while a clip is held, green otherwise
-    enum Page { mixerPage, flowPage, trackPage, consolePage, patchPage };
+    enum Page { mixerPage, flowPage, patchPage, consolePage, inputPage };
     void showPage (Page);
     Page currentPage() const { return page; }
     MixerStrips& getStrips() { return strips; }
@@ -96,7 +99,8 @@ public:
 private:
     void timerCallback() override;
     void paintWood (juce::Graphics&, juce::Rectangle<float>, int seed) const;
-    void paintTrackPage (juce::Graphics&, juce::Rectangle<float>);
+    void paintInputPage (juce::Graphics&, juce::Rectangle<float>);
+    void renameChannel (int ch);
     void paintConsolePage (juce::Graphics&, juce::Rectangle<float>);
     juce::Rectangle<float> faceArea() const;
     void fillModels();
@@ -105,20 +109,17 @@ private:
     DeskTwin& proc;
     DeskTwinLook look;
     static constexpr int numTabs = 5;
-    juce::TextButton tabs[numTabs] { juce::TextButton ("MIXER"), juce::TextButton ("SIGNAL FLOW"), juce::TextButton ("THIS TRACK"), juce::TextButton ("CONSOLE"), juce::TextButton ("PATCH BAY") };
+    juce::TextButton tabs[numTabs] { juce::TextButton ("MIXER"), juce::TextButton ("SIGNAL FLOW"), juce::TextButton ("PATCH BAY"), juce::TextButton ("CONSOLE"), juce::TextButton ("INPUT") };
     juce::Viewport mixView, flowViewport;
     MixerStrips strips;
     FlowView flow;
     PatchBayPage patchBay { proc };
-    juce::Slider channel { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
-    juce::SliderParameterAttachment attach;
-    juce::TextEditor manualName;
+    juce::TextButton useInterface { "AUDIO INTERFACE" }, useTrack { "THIS TRACK'S CHANNELS" };
+    juce::AudioDeviceSelectorComponent deviceSelector { proc.getDeviceManager(), 1, DeskTwin::maxInputs, 0, 0, false, false, false, false };
     juce::ComboBox maker, model, size;
     juce::Slider customCh { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::TextButton useConsole { "USE THIS CONSOLE" }, useCustom { "USE CUSTOM SIZE" };
     std::vector<int> modelIndex;
     Page page = mixerPage;
-    float shown = -120.0f, hold = -120.0f;
-    juce::uint32 holdAt = 0, clipAt = 0;
     float hue = 0.0f;
 };

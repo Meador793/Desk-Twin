@@ -1,11 +1,16 @@
 DeskTwin: install
 =================
 
-Insert DeskTwin on each audio track you record from the desk (first insert slot); not on the
-master track, instrument/MIDI tracks or DAW buses. It passes audio through untouched. The first time you open it, choose your console on the CONSOLE page.
-Every DeskTwin in the session then shares one mixer: MIXER shows every console channel,
-SIGNAL FLOW checks each track live, THIS TRACK sets which desk channel the track comes from.
-Tracks you add later appear as soon as you insert DeskTwin on them.
+Insert DeskTwin ONCE, on any track (an empty audio track is fine). One copy meters every channel.
+The first time you open it, choose your console on the CONSOLE page. Then on the INPUT page pick:
+  AUDIO INTERFACE (default): DeskTwin reads your interface's inputs alongside your DAW. Choose the
+    interface your console feeds. On Windows use the "Windows Audio" driver type.
+  THIS TRACK'S CHANNELS: make DeskTwin's track as wide as your console and route the interface
+    inputs into it in order (input 1 to channel 1 ...). Use this if your DAW keeps the interface
+    to itself (Pro Tools often does) or your Windows driver can't be shared.
+MIXER shows every console channel; click a name to rename it. SIGNAL FLOW checks every channel in
+use live. A channel appears as soon as it gets signal, so sources added mid-session show up on
+their own. PATCH BAY maps patch points and interface inputs to console channels.
 
 Which file for which DAW
   Logic Pro, GarageBand ........ AU    (DeskTwin.component). Logic loads only AU.
@@ -13,8 +18,7 @@ Which file for which DAW
   Cubase, Nuendo ............... VST3  (DeskTwin.vst3)
   Ableton Live ................. VST3, or AU on Mac
   FL Studio .................... VST3, or AU on Mac
-  Studio One ................... VST3, or AU on Mac. Studio One doesn't pass track names
-                                 to plug-ins: type the name on the THIS TRACK page.
+  Studio One ................... VST3, or AU on Mac
   REAPER ....................... VST3, or AU on Mac
   Bitwig Studio ................ VST3 (Bitwig has no AU)
   Digital Performer ............ AU or VST3
@@ -28,5 +32,4 @@ Mac (one download runs on Apple Silicon and Intel; signed and notarized by Apple
 Windows
   VST3:  copy the "DeskTwin.vst3" folder to  C:\Program Files\Common Files\VST3\
 
-DeskTwin copies talk to each other only on this computer (127.0.0.1, UDP port 47800).
 Help: bencloudsolutions@gmail.com
